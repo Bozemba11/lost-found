@@ -4,10 +4,21 @@
 // ============================================================
 
 define('APP_BOOTSTRAPPED', true);
-define('APP_NAME',    'ARU Lost & Found');
-define('APP_URL',     'http://localhost/lost-found-aru');   // change in production
-define('APP_EMAIL',   'lostfound@aru.ac.tz');
-define('APP_VERSION', '1.0.0');
+if (!defined('APP_NAME')) {
+    define('APP_NAME', getenv('APP_NAME') ?: 'ARU Lost & Found');
+}
+if (!defined('APP_TAGLINE')) {
+    define('APP_TAGLINE', getenv('APP_TAGLINE') ?: 'Campus lost & found reporting');
+}
+if (!defined('APP_URL')) {
+    define('APP_URL', getenv('APP_URL') ?: 'http://localhost/lost-found-aru');
+}
+if (!defined('APP_EMAIL')) {
+    define('APP_EMAIL', getenv('APP_EMAIL') ?: 'lostfound@aru.ac.tz');
+}
+if (!defined('APP_VERSION')) {
+    define('APP_VERSION', getenv('APP_VERSION') ?: '1.0.0');
+}
 
 // File upload settings
 define('UPLOAD_DIR',       __DIR__ . '/../uploads/');

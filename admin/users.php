@@ -37,20 +37,21 @@ $stmt = $pdo->prepare("SELECT * FROM users $where ORDER BY created_at DESC");
 $stmt->execute($params);
 $users = $stmt->fetchAll();
 
-$page_title = 'Users';
+$page_title    = 'Users';
+$page_subtitle = count($users) . ' registered users — manage roles and account status.';
 require_once __DIR__ . '/../includes/admin_header.php';
 ?>
 
 <div class="page-header d-flex justify-content-between align-items-start">
   <div>
-    <h4>User Management</h4>
-    <span class="text-muted"><?= count($users) ?> registered users</span>
+    <h4><?= e($page_title) ?></h4>
+    <span class="text-muted"><?= e($page_subtitle) ?></span>
   </div>
   <a href="<?= APP_URL ?>/admin/dashboard.php" class="btn btn-ops"><i class="ti ti-arrow-left me-1"></i>Dashboard</a>
 </div>
 
 <form method="GET" class="d-flex gap-2 mb-3" novalidate>
-  <input type="text" name="q" class="form-control form-control-sm" style="width:250px;background:#0d1117;border-color:#30363d;color:#c9d1d9" placeholder="Search name or email…" value="<?= e($q) ?>">
+  <input type="text" name="q" class="form-control form-control-sm admin-form-control admin-search-input" placeholder="Search name or email…" value="<?= e($q) ?>">
   <button class="btn btn-ops btn-ops-sm"><i class="ti ti-search"></i></button>
   <?php if ($q): ?><a href="?" class="btn btn-ops btn-ops-sm"><i class="ti ti-x"></i></a><?php endif; ?>
 </form>
@@ -74,7 +75,7 @@ require_once __DIR__ . '/../includes/admin_header.php';
               <?= csrf_field() ?>
               <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
               <input type="hidden" name="action" value="change_role">
-              <select name="new_role" class="form-select form-select-sm" style="width:100px;background:#0d1117;border-color:#30363d;color:#c9d1d9;font-size:0.75rem;padding:2px 6px" onchange="this.form.submit()">
+              <select name="new_role" class="form-select form-select-sm admin-form-control admin-role-select" onchange="this.form.submit()">
                 <?php foreach (['student','staff','security','admin'] as $r): ?>
                   <option value="<?= $r ?>" <?= $u['role']===$r?'selected':'' ?>><?= ucfirst($r) ?></option>
                 <?php endforeach; ?>

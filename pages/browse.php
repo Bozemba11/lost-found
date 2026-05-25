@@ -55,7 +55,8 @@ $items_stmt = $pdo->prepare("
 $items_stmt->execute($params);
 $items = $items_stmt->fetchAll();
 
-$page_title = 'Browse Items';
+$page_title    = 'Search Reports';
+$page_subtitle = 'Browse open lost and found reports filed on campus.';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 <div class="row">

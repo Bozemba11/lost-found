@@ -31,13 +31,53 @@ $my_claims = $pdo->prepare("
 $my_claims->execute([$uid]);
 $my_claims = $my_claims->fetchAll();
 
+$user_stats = $pdo->prepare("
+    SELECT
+      SUM(status='open' AND type='lost')   AS lost_open,
+      SUM(status='open' AND type='found')  AS found_open,
+      SUM(status='resolved')               AS resolved
+    FROM items WHERE user_id = ?
+");
+$user_stats->execute([$uid]);
+$user_stats = $user_stats->fetch() ?: ['lost_open' => 0, 'found_open' => 0, 'resolved' => 0];
+
 $page_title = 'My Reports';
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="d-flex justify-content-between align-items-center mb-4">
-  <h5><i class="ti ti-clipboard-list me-1"></i>My Reports &amp; Claims</h5>
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h5 class="mb-0"><i class="ti ti-clipboard-list me-1"></i>My Reports &amp; Claims</h5>
   <a href="<?= APP_URL ?>/pages/report.php" class="btn btn-primary btn-sm"><i class="ti ti-plus me-1"></i>New Report</a>
 </div>
+
+<section class="stats-summary stats-summary--personal mb-3" aria-labelledby="my-stats-heading">
+  <div class="stats-summary__head">
+    <h2 id="my-stats-heading" class="stats-summary__title">Your report summary</h2>
+    <p class="stats-summary__hint">Your filed reports only</p>
+  </div>
+  <div class="stats-summary__grid">
+    <article class="stats-summary__card stats-summary__card--lost">
+      <span class="stats-summary__icon" aria-hidden="true"><i class="ti ti-alert-circle"></i></span>
+      <div class="stats-summary__content">
+        <span class="stats-summary__value"><?= (int)$user_stats['lost_open'] ?></span>
+        <span class="stats-summary__label">Open lost</span>
+      </div>
+    </article>
+    <article class="stats-summary__card stats-summary__card--found">
+      <span class="stats-summary__icon" aria-hidden="true"><i class="ti ti-circle-check"></i></span>
+      <div class="stats-summary__content">
+        <span class="stats-summary__value"><?= (int)$user_stats['found_open'] ?></span>
+        <span class="stats-summary__label">Open found</span>
+      </div>
+    </article>
+    <article class="stats-summary__card stats-summary__card--resolve">
+      <span class="stats-summary__icon" aria-hidden="true"><i class="ti ti-rosette"></i></span>
+      <div class="stats-summary__content">
+        <span class="stats-summary__value"><?= (int)$user_stats['resolved'] ?></span>
+        <span class="stats-summary__label">Reunited</span>
+      </div>
+    </article>
+  </div>
+</section>
 
 <!-- My Reports -->
 <h6 class="text-muted mb-2">Items I Reported</h6>

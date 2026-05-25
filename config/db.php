@@ -1,17 +1,27 @@
 <?php
-if (!defined('APP_BOOTSTRAPPED')) {
-    http_response_code(403);
-    exit('Forbidden');
-}
 // ============================================================
 // config/db.php — Database connection (PDO)
 // ============================================================
 
-define('DB_HOST', 'localhost');
-define('DB_NAME', 'aru_lost_found');
-define('DB_USER', 'root');          // change in production
-define('DB_PASS', '');              // change in production
-define('DB_CHARSET', 'utf8mb4');
+if (!defined('APP_BOOTSTRAPPED')) {
+    require_once __DIR__ . '/app.php';
+}
+
+if (!defined('DB_HOST')) {
+    define('DB_HOST', getenv('DB_HOST') ?: '127.0.0.1');
+}
+if (!defined('DB_NAME')) {
+    define('DB_NAME', getenv('DB_NAME') ?: 'aru_lost_found');
+}
+if (!defined('DB_USER')) {
+    define('DB_USER', getenv('DB_USER') ?: 'root');          // change in production
+}
+if (!defined('DB_PASS')) {
+    define('DB_PASS', getenv('DB_PASS') ?: '');              // change in production
+}
+if (!defined('DB_CHARSET')) {
+    define('DB_CHARSET', getenv('DB_CHARSET') ?: 'utf8mb4');
+}
 
 function db(): PDO {
     static $pdo = null;
@@ -25,8 +35,12 @@ function db(): PDO {
         try {
             $pdo = new PDO($dsn, DB_USER, DB_PASS, $options);
         } catch (PDOException $e) {
-            error_log("DB connection failed: " . $e->getMessage());
-            die("Database connection error. Please try again later.");
+            error_log(sprintf('DB connection failed: %s (host=%s db=%s user=%s)', $e->getMessage(), DB_HOST, DB_NAME, DB_USER));
+            if (php_sapi_name() === 'cli') {
+                throw $e;
+            }
+            http_response_code(500);
+            die('Database connection error. Please try again later.');
         }
     }
     return $pdo;

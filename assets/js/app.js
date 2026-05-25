@@ -56,6 +56,36 @@ document.querySelectorAll('[data-confirm]').forEach(el => {
   });
 });
 
+// Homepage report tabs: one panel open, sync button active state
+const REPORT_TAB_GROUP = '[data-report-tab-group]';
+const reportTabButtons = document.querySelectorAll(
+  `${REPORT_TAB_GROUP} [data-bs-toggle="collapse"][data-bs-target]`
+);
+
+if (reportTabButtons.length) {
+  const reportPanels = [...reportTabButtons]
+    .map(btn => document.querySelector(btn.dataset.bsTarget))
+    .filter(Boolean);
+
+  reportTabButtons.forEach(btn => {
+    const target = document.querySelector(btn.dataset.bsTarget);
+    if (!target) return;
+
+    btn.addEventListener('click', () => {
+      reportPanels.forEach(panel => {
+        if (panel !== target) {
+          bootstrap.Collapse.getOrCreateInstance(panel, { toggle: false }).hide();
+        }
+      });
+      reportTabButtons.forEach(b => b.classList.toggle('active', b === btn));
+    });
+
+    target.addEventListener('show.bs.collapse', () => {
+      reportTabButtons.forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+}
+
 // Image preview for report form
 const imgInput = document.getElementById('imageInput');
 if (imgInput) {
@@ -80,3 +110,20 @@ if (imgInput) {
     reader.readAsDataURL(file);
   });
 }
+
+// Scroll reveal — Intersection Observer
+const revealObserver = new IntersectionObserver(
+  (entries) => {
+    entries.forEach((entry) => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('revealed');
+        revealObserver.unobserve(entry.target);
+      }
+    });
+  },
+  { threshold: 0.12, rootMargin: '0px 0px -40px 0px' }
+);
+
+document.querySelectorAll('.reveal, .reveal-children').forEach((el) => {
+  revealObserver.observe(el);
+});

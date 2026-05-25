@@ -39,8 +39,11 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
   <aside class="admin-sidebar" id="adminSidebar">
     <div class="sidebar-header">
       <a href="<?= APP_URL ?>/admin/dashboard.php" class="sidebar-brand">
-        <i class="ti ti-shield-lock"></i>
-        <span>ARU Admin</span>
+        <i class="ti ti-shield-lock" aria-hidden="true"></i>
+        <span class="sidebar-brand-text">
+          <span class="sidebar-brand-name"><?= e(APP_NAME) ?></span>
+          <span class="sidebar-brand-tagline">Admin</span>
+        </span>
       </a>
       <button class="sidebar-toggle d-md-none" id="sidebarToggle" aria-label="Toggle sidebar">
         <i class="ti ti-x"></i>

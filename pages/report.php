@@ -63,7 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$page_title = 'Report Item';
+$default_type = in_array($_GET['type'] ?? '', ['lost', 'found']) ? $_GET['type'] : 'lost';
+$selected_type = in_array($_POST['type'] ?? '', ['lost', 'found']) ? $_POST['type'] : $default_type;
+
+$page_title    = 'File a Report';
+$page_subtitle = 'Submit a lost or found report with details so others can help reunite the item.';
 require_once __DIR__ . '/../includes/header.php';
 ?>
 <div class="row justify-content-center">
@@ -82,12 +86,12 @@ require_once __DIR__ . '/../includes/header.php';
             <div class="d-flex gap-3">
               <div class="form-check">
                 <input class="form-check-input" type="radio" name="type" value="lost" id="typeLost"
-                  <?= ($_POST['type']??'lost')==='lost'?'checked':'' ?> required>
-                <label class="form-check-label text-danger fw-bold" for="typeLost">I Lost an item</label>
+                  <?= $selected_type === 'lost' ? 'checked' : '' ?> required>
+                <label class="form-check-label text-danger fw-bold" for="typeLost">I lost an item</label>
               </div>
               <div class="form-check">
                 <input class="form-check-input" type="radio" name="type" value="found" id="typeFound"
-                  <?= ($_POST['type']??'')==='found'?'checked':'' ?> required>
+                  <?= $selected_type === 'found' ? 'checked' : '' ?> required>
                 <label class="form-check-label text-success fw-bold" for="typeFound">I Found an item</label>
               </div>
             </div>

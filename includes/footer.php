@@ -5,10 +5,20 @@
 ?>
 </main>
 
-<footer class="bg-dark text-white-50 py-4 mt-5" role="contentinfo">
-  <div class="container text-center small">
-    <div>&copy; 2026 ARU Lost &amp; Found System</div>
-    <div>Developed for Ardhi University</div>
+<footer class="aru-footer py-4 mt-5" role="contentinfo">
+  <div class="container text-center">
+    <div class="aru-footer-brand fw-semibold text-white mb-1"><?= e(APP_NAME) ?></div>
+    <p class="small text-white-50 mb-3"><?= e(APP_TAGLINE) ?> for the Ardhi University community.</p>
+    <nav class="aru-footer-nav d-flex flex-wrap justify-content-center gap-3 small mb-3" aria-label="Footer">
+      <a href="<?= APP_URL ?>/index.php">Home</a>
+      <a href="<?= APP_URL ?>/pages/browse.php">Search reports</a>
+      <?php if ($user ?? null): ?>
+      <a href="<?= APP_URL ?>/pages/report.php">File a report</a>
+      <?php else: ?>
+      <a href="<?= APP_URL ?>/auth/register.php">Register</a>
+      <?php endif; ?>
+    </nav>
+    <div class="small text-white-50">&copy; <?= date('Y') ?> Ardhi University</div>
   </div>
 </footer>
 
