@@ -105,6 +105,21 @@ and exit non-zero; web requests get a clean HTTP 500 page (with full
 details only when `APP_ENV=local`). Errors are never redirected to the
 homepage or swallowed behind a flash message.
 
+Unknown URLs get a clean 404 page instead of a bare server error:
+
+- **Apache**: `ErrorDocument 404 /404.php` (root `.htaccess`; adjust the
+  path for subdirectory installs).
+- **Built-in dev server**: start it with the router so unknown paths and
+  secret dotfiles (`/.env`, `/.git/*`) render/deny correctly:
+  ```bash
+  php -S 127.0.0.1:8090 -t . router.php
+  ```
+- **In-app**: `pages/item_detail.php` / `pages/edit_report.php` render the
+  same page via `aru_404()` when the requested item doesn't exist.
+
+The `.htaccess` also denies direct web access to `.env` (it contains SMTP
+credentials), matching the dev-server router's behaviour.
+
 ## Security notes (implemented)
 
 - **Sessions**: `HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS,
