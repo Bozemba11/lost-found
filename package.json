@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "figma-api": "^2.2.0-beta"
+  }
+}
