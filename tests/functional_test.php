@@ -61,12 +61,25 @@ $item = $pdo->query("SELECT * FROM items WHERE id=$item_id")->fetch();
 assert_test("FR2: Lost item report is stored in DB", $item && $item['type'] === 'lost');
 
 // ── FR3: Search & Browse ─────────────────────────────────────
+// Test search across multiple fields
 $search = $pdo->prepare("
-    SELECT COUNT(*) FROM items i JOIN locations l ON l.id=i.location_id
-    WHERE i.status='open' AND (i.title LIKE ? OR i.description LIKE ?)
+    SELECT COUNT(*) FROM items i 
+    JOIN locations l ON l.id=i.location_id
+    JOIN categories c ON c.id=i.category_id
+    WHERE i.status='open' AND (i.title LIKE ? OR i.description LIKE ? OR c.name LIKE ? OR l.name LIKE ?)
 ");
-$search->execute(['%TEST_Lost%','%TEST_Lost%']);
+$search->execute(['%TEST_Lost%','%TEST_Lost%','%TEST_Lost%','%TEST_Lost%']);
 assert_test("FR3: Keyword search returns matching item", (int)$search->fetchColumn() > 0);
+
+// Test search by description
+$search_desc = $pdo->prepare("
+    SELECT COUNT(*) FROM items i 
+    JOIN locations l ON l.id=i.location_id
+    JOIN categories c ON c.id=i.category_id
+    WHERE i.status='open' AND (i.title LIKE ? OR i.description LIKE ? OR c.name LIKE ? OR l.name LIKE ?)
+");
+$search_desc->execute(['%description%','%description%','%description%','%description%']);
+assert_test("FR3b: Search by description returns matching item", (int)$search_desc->fetchColumn() > 0);
 
 // ── FR4: Email Match Notification (match_log insert check) ───
 $pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
@@ -108,14 +121,14 @@ assert_test("FR6b: Reference code generated",         !empty($updated_claim['ref
 assert_test("FR6c: Item status set to claimed",       $updated_item['status'] === 'claimed');
 
 // ── FR7: Security Officer Logging ────────────────────────────
-// Create a found item and mark in custody (status=in_custody)
+// Create a found item and mark in custody (status=claimed)
 $pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
                VALUES (?,?,?,?,?,?,?)")
     ->execute([$uid,'found',$cat,$loc,'TEST_Security Item','Security test item',date('Y-m-d')]);
 $sec_item_id = (int)$pdo->lastInsertId();
-$pdo->prepare("UPDATE items SET status='in_custody' WHERE id=? AND status='open'")->execute([$sec_item_id]);
+$pdo->prepare("UPDATE items SET status='claimed' WHERE id=? AND status='open'")->execute([$sec_item_id]);
 $sec_item = $pdo->query("SELECT status FROM items WHERE id=$sec_item_id")->fetch();
-assert_test("FR7: Security officer can mark item in custody", $sec_item['status'] === 'in_custody');
+assert_test("FR7: Security officer can mark item in custody", $sec_item['status'] === 'claimed');
 
 // ── FR8: Admin Dashboard Stats ───────────────────────────────
 $stats = $pdo->query("

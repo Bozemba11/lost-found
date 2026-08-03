@@ -9,29 +9,12 @@ C:\xampp\htdocs\lost-found-aru\      (Windows)
 /opt/lampp/htdocs/lost-found-aru/    (Linux)
 ```
 
-### 2. Install the database (schema + main accounts)
-Make sure MySQL is running, then run the CLI installer. It creates the DB,
-tables, seed categories/locations, **and** the admin + security accounts with
-the passwords *you* provide (via `ADMIN_PASSWORD` / `SECURITY_PASSWORD` env,
-or an interactive prompt):
+### 2. Create the database
+Make sure MySQL is running, then import the schema (creates the DB, tables **and seed data**):
 ```bash
-php database/install.php
+mysql -u root < database/schema.sql        # XAMPP default: no password
+# or via phpMyAdmin → Import → database/schema.sql
 ```
-
-> ⚠️ No credentials ship in the repository. `schema.sql` defines the schema and
-> seed data only — it does **not** hardcode any account hashes. If you prefer
-> `phpMyAdmin`, import `database/schema.sql` for the schema, then still run
-> `php database/install.php` to create the accounts.
-
-### 3. Keep an existing database up to date (migrations)
-For a database that already exists, apply forward-only schema changes with:
-```bash
-php database/migrate.php              # apply pending migrations
-php database/migrate.php --list       # show which are pending/applied
-```
-Applied migrations are recorded in a `schema_migrations` table and never
-re-run (see `database/migrations/`). Fresh installs via the installer already
-include everything, so migration/install only applies to pre-existing DBs.
 
 ### 3. Configure the app (environment variables)
 Copy the example environment file and edit it:
@@ -82,43 +65,16 @@ If you also set these in `php.ini`, keep them identical.
 http://localhost/lost-found-aru/
 ```
 
-### 7. Log in with the accounts you created
-`database/install.php` prints the admin and security account emails (defaults:
-`admin@aru.ac.tz`, `security@aru.ac.tz`) and stores their password hashes. Your
-chosen passwords are never printed back — keep them safe. Students register
-their own accounts with their `@aru.ac.tz` email.
+### 7. Default accounts (seeded)
+| Role     | Email               | Password      | Lands on          |
+|----------|---------------------|---------------|-------------------|
+| Admin    | `admin@aru.ac.tz`   | `Admin@ARU2025` | `/admin/dashboard.php` |
+| Security | `security@aru.ac.tz`| `Sec@ARU2025`  | `/security/dashboard.php` |
+
+**Change these immediately after first login!** Students register their own
+accounts with their `@aru.ac.tz` email.
 
 ---
-
-## Bootstrapping & error handling
-
-Every page, API endpoint and CLI worker starts with a single line:
-
-```php
-require_once __DIR__ . '/../includes/bootstrap.php';
-```
-
-It loads config → helpers → session/auth, and installs the global error
-handler: every uncaught exception/fatal is **logged** to
-`storage/logs/app.log` and **never hidden** — CLI scripts print to STDERR
-and exit non-zero; web requests get a clean HTTP 500 page (with full
-details only when `APP_ENV=local`). Errors are never redirected to the
-homepage or swallowed behind a flash message.
-
-Unknown URLs get a clean 404 page instead of a bare server error:
-
-- **Apache**: `ErrorDocument 404 /404.php` (root `.htaccess`; adjust the
-  path for subdirectory installs).
-- **Built-in dev server**: start it with the router so unknown paths and
-  secret dotfiles (`/.env`, `/.git/*`) render/deny correctly:
-  ```bash
-  php -S 127.0.0.1:8090 -t . router.php
-  ```
-- **In-app**: `pages/item_detail.php` / `pages/edit_report.php` render the
-  same page via `aru_404()` when the requested item doesn't exist.
-
-The `.htaccess` also denies direct web access to `.env` (it contains SMTP
-credentials), matching the dev-server router's behaviour.
 
 ## Security notes (implemented)
 
@@ -135,12 +91,25 @@ credentials), matching the dev-server router's behaviour.
 
 ---
 
+## Search Functionality
+
+The search feature allows users to find lost and found items by searching across multiple fields:
+- **Title**: Item titles (highest relevance)
+- **Description**: Detailed item descriptions
+- **Category**: Item category names
+- **Location**: Location names where items were found/lost
+
+Search results are sorted by relevance, with items matching the search term in the title appearing first, followed by category and location matches, and finally description matches. Within each relevance tier, results are sorted by most recent first.
+
+The search uses SQL LIKE queries with wildcard matching, providing a balance between simplicity and effectiveness for a campus environment.
+
+---
+
 ## File Structure Summary
 
 | Folder/File         | Purpose                              |
 |---------------------|--------------------------------------|
 | `config/`           | Env loader + app/DB/SMTP constants   |
-| `includes/bootstrap.php` | Single bootstrap: config + helpers + session + global error handler |
 | `includes/`         | Shared helpers, auth, mailer, layout |
 | `auth/`             | Login, register, logout              |
 | `pages/`            | Student/staff-facing pages           |

@@ -2,7 +2,9 @@
 // ============================================================
 // pages/browse.php — Search & browse all items
 // ============================================================
-require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../config/app.php';
+require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/helpers.php';
 
 $pdo        = db();
 $categories = get_categories();
@@ -12,7 +14,7 @@ $q      = sanitize($_GET['q']       ?? '');
 $type   = in_array($_GET['type'] ?? '', ['lost','found']) ? $_GET['type'] : '';
 $cat    = (int)($_GET['cat']      ?? 0);
 $loc    = (int)($_GET['loc']      ?? 0);
-$status = in_array($_GET['status'] ?? '', ['all','open','in_custody','claimed','resolved','archived']) ? $_GET['status'] : 'open';
+$status = in_array($_GET['status'] ?? '', ['all','open','claimed','resolved','archived']) ? $_GET['status'] : 'open';
 $sort   = ($_GET['sort'] ?? '') === 'oldest' ? 'ASC' : 'DESC';
 $page_num = max(1, (int)($_GET['page'] ?? 1));
 
@@ -24,7 +26,13 @@ if ($status !== 'all') {
     $where[] = "i.status = ?";
     $params[] = $status;
 }
-if ($q)   { $where[] = "(i.title LIKE ? OR i.description LIKE ?)"; $params[] = "%$q%"; $params[] = "%$q%"; }
+if ($q)   { 
+    $where[] = "(i.title LIKE ? OR i.description LIKE ? OR c.name LIKE ? OR l.name LIKE ?)";
+    $params[] = "%$q%";
+    $params[] = "%$q%";
+    $params[] = "%$q%";
+    $params[] = "%$q%";
+}
 if ($type){ $where[] = "i.type = ?"; $params[] = $type; }
 if ($cat) { $where[] = "i.category_id = ?"; $params[] = $cat; }
 if ($loc) { $where[] = "i.location_id = ?"; $params[] = $loc; }
@@ -35,11 +43,26 @@ if ($where_sql === '') {
 }
 
 // Total count
-$cnt_stmt = $pdo->prepare("SELECT COUNT(*) FROM items i JOIN locations l ON l.id=i.location_id WHERE $where_sql");
+$cnt_stmt = $pdo->prepare("SELECT COUNT(*) FROM items i JOIN locations l ON l.id=i.location_id JOIN categories c ON c.id=i.category_id WHERE $where_sql");
 $cnt_stmt->execute($params);
 $total = (int)$cnt_stmt->fetchColumn();
 
 $pg   = paginate($total, $page_num);
+
+// Build ORDER BY clause
+$order_by = "i.created_at $sort";
+if ($q) {
+    // Add relevance scoring when searching
+    $order_by = "(CASE 
+        WHEN i.title LIKE ? THEN 3
+        WHEN c.name LIKE ? THEN 2
+        WHEN l.name LIKE ? THEN 2
+        WHEN i.description LIKE ? THEN 1
+        ELSE 0
+    END) DESC, i.created_at $sort";
+    array_unshift($params, "%$q%", "%$q%", "%$q%", "%$q%");
+}
+
 $items_stmt = $pdo->prepare("
     SELECT i.*, c.name AS cat_name, c.icon AS cat_icon, l.name AS loc_name, u.full_name AS reporter
     FROM items i
@@ -47,7 +70,7 @@ $items_stmt = $pdo->prepare("
     JOIN locations  l ON l.id = i.location_id
     JOIN users      u ON u.id = i.user_id
     WHERE $where_sql
-    ORDER BY i.created_at $sort
+    ORDER BY $order_by
     LIMIT {$pg['per_page']} OFFSET {$pg['offset']}
 ");
 $items_stmt->execute($params);
@@ -63,7 +86,7 @@ require_once __DIR__ . '/../includes/header.php';
       <form method="GET" class="d-flex gap-2">
         <div class="input-group">
           <span class="input-group-text bg-white"><i class="ti ti-search"></i></span>
-          <input type="text" name="q" class="form-control" value="<?= e($q) ?>" placeholder="Search by title or description..." aria-label="Search">
+          <input type="text" name="q" class="form-control" value="<?= e($q) ?>" placeholder="Search by title, description, category, or location..." aria-label="Search">
           <button class="btn btn-primary" type="submit">Search</button>
           <?php if ($q): ?>
           <a href="<?= APP_URL ?>/pages/browse.php" class="btn btn-outline-secondary">Clear</a>
@@ -95,12 +118,6 @@ require_once __DIR__ . '/../includes/header.php';
           ? preg_replace('/(' . preg_quote(e($q), '/') . ')/i', '<mark>$1</mark>', e($item['title']))
           : e($item['title']);
 
-        // Highlight keyword in description (searched alongside title)
-        $desc_plain = mb_strimwidth(e($item['description']), 0, 110, '…');
-        $hi_desc = $q
-          ? preg_replace('/(' . preg_quote(e($q), '/') . ')/i', '<mark>$1</mark>', $desc_plain)
-          : $desc_plain;
-
         // Card type class
         $item_type_class = $item['type'] === 'lost' ? 'item-card--lost' : 'item-card--found';
         $btn_outline     = $item['type'] === 'lost' ? 'btn-outline-danger' : 'btn-outline-success';
@@ -120,9 +137,6 @@ require_once __DIR__ . '/../includes/header.php';
           </div>
           <div class="item-card-body">
             <h6 class="item-card-title"><?= $hi_title ?></h6>
-            <?php if ($item['description']): ?>
-              <p class="item-card-desc"><?= $hi_desc ?></p>
-            <?php endif; ?>
             <p class="item-card-location mb-1"><i class="ti ti-map-pin"></i><?= e($item['loc_name']) ?></p>
             <p class="item-card-time mb-0"><i class="ti ti-calendar"></i><?= fmt_date($item['date_occurred']) ?></p>
           </div>
