@@ -2,9 +2,7 @@
 // ============================================================
 // pages/item_detail.php — Item detail + claim submission
 // ============================================================
-require_once __DIR__ . '/../config/app.php';
-require_once __DIR__ . '/../includes/auth.php';
-require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
 
 $pdo     = db();
 $item_id = (int)($_GET['id'] ?? 0);
@@ -61,9 +59,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
                         "/pages/item_detail.php?id=$item_id",
                         'claims_updates'
                     );
-                    require_once __DIR__ . '/../includes/mailer.php';
+                    require_once __DIR__ . '/../includes/notifier.php';
                     if (check_email_pref($item['reporter_id'], 'claims_updates')) {
-                        notify_claim_received($item['reporter_email'], $item['reporter'], $item['title'], $claim_id);
+                        notify_all_claim_received($item['reporter_id'], $item['reporter_email'], $item['reporter'], $item['title'], $claim_id, $item_id);
                     }
 
                     $claim_submitted = true;
@@ -228,7 +226,7 @@ $contact_labels = [
         <div class="alert alert-info">This is your report.</div>
       <?php endif; ?>
     <?php elseif ($item['type'] === 'found' && $item['status'] !== 'open'): ?>
-      <div class="alert alert-warning">This item has been <?= e($item['status']) ?>.</div>
+      <div class="alert alert-warning">This item has been <?= e(item_status_label($item['status'])) ?>.</div>
     <?php endif; ?>
   </div>
 </div>

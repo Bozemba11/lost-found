@@ -108,14 +108,14 @@ assert_test("FR6b: Reference code generated",         !empty($updated_claim['ref
 assert_test("FR6c: Item status set to claimed",       $updated_item['status'] === 'claimed');
 
 // ── FR7: Security Officer Logging ────────────────────────────
-// Create a found item and mark in custody (status=claimed)
+// Create a found item and mark in custody (status=in_custody)
 $pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
                VALUES (?,?,?,?,?,?,?)")
     ->execute([$uid,'found',$cat,$loc,'TEST_Security Item','Security test item',date('Y-m-d')]);
 $sec_item_id = (int)$pdo->lastInsertId();
-$pdo->prepare("UPDATE items SET status='claimed' WHERE id=? AND status='open'")->execute([$sec_item_id]);
+$pdo->prepare("UPDATE items SET status='in_custody' WHERE id=? AND status='open'")->execute([$sec_item_id]);
 $sec_item = $pdo->query("SELECT status FROM items WHERE id=$sec_item_id")->fetch();
-assert_test("FR7: Security officer can mark item in custody", $sec_item['status'] === 'claimed');
+assert_test("FR7: Security officer can mark item in custody", $sec_item['status'] === 'in_custody');
 
 // ── FR8: Admin Dashboard Stats ───────────────────────────────
 $stats = $pdo->query("

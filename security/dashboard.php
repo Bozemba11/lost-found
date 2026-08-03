@@ -2,9 +2,7 @@
 // ============================================================
 // security/dashboard.php — Security staff dashboard
 // ============================================================
-require_once __DIR__ . '/../config/app.php';
-require_once __DIR__ . '/../includes/auth.php';
-require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/mailer.php';
 
 require_role('security');
@@ -16,7 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
     if ($action === 'mark_custody') {
         try {
             $item_id = (int)($_POST['item_id'] ?? 0);
-            $pdo->prepare("UPDATE items SET status='claimed' WHERE id=? AND status='open'")->execute([$item_id]);
+            $pdo->prepare("UPDATE items SET status='in_custody' WHERE id=? AND status='open'")->execute([$item_id]);
             $item_row = $pdo->prepare("SELECT user_id, title FROM items WHERE id=?");
             $item_row->execute([$item_id]);
             $item_info = $item_row->fetch();
@@ -44,7 +42,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
     if ($action === 'resolve') {
         try {
             $item_id = (int)($_POST['item_id'] ?? 0);
-            $pdo->prepare("UPDATE items SET status='resolved' WHERE id=? AND status='claimed'")->execute([$item_id]);
+            $pdo->prepare("UPDATE items SET status='resolved' WHERE id=? AND status IN ('claimed','in_custody')")->execute([$item_id]);
             $item_row = $pdo->prepare("SELECT user_id, title FROM items WHERE id=?");
             $item_row->execute([$item_id]);
             $item_info = $item_row->fetch();

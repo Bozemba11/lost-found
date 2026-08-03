@@ -1,0 +1,24 @@
+# ============================================================
+# ARU Lost & Found — root .htaccess
+#
+# Upload limits must stay in sync with:
+#   - config/app.php  → MAX_UPLOAD_BYTES (5 MB)
+#   - php.ini         → upload_max_filesize / post_max_size
+#   - pages/*.php     → client-side "max 5MB" checks
+# ============================================================
+
+# ── Upload limits: 5 MB files, 6 MB request body ───────────
+php_value upload_max_filesize 5M
+php_value post_max_size 6M
+php_value max_execution_time 60
+php_value max_input_time 120
+
+# ── Hardening ───────────────────────────────────────────────
+Options -Indexes
+ServerSignature Off
+
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  Header set X-Frame-Options "SAMEORIGIN"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

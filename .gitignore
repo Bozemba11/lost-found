@@ -3,6 +3,9 @@
 /storage/
 /uploads/
 
+# Local environment secrets
+.env
+
 # OS / editor
 .DS_Store
 Thumbs.db
@@ -10,3 +13,8 @@ Thumbs.db
 
 # Reserved Windows device-name artifacts
 nul
+
+# Stray MySQL scratch file accidentally committed at project root
+query
+
+.aider*

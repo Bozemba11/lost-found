@@ -2,9 +2,7 @@
 // ============================================================
 // pages/my_reports.php — User's own reports and claims
 // ============================================================
-require_once __DIR__ . '/../config/app.php';
-require_once __DIR__ . '/../includes/auth.php';
-require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
 
 require_login();
 $pdo = db();
@@ -102,7 +100,7 @@ require_once __DIR__ . '/../includes/header.php';
       <td><?= e($item['cat_name']) ?></td>
       <td><?= e($item['loc_name']) ?></td>
       <td><?= fmt_date($item['date_occurred']) ?></td>
-      <td><span class="badge bg-<?= item_status_color($item['status']) ?>"><?= $item['status'] ?></span></td>
+      <td><span class="badge bg-<?= item_status_color($item['status']) ?>"><?= item_status_label($item['status']) ?></span></td>
       <td class="text-nowrap">
         <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= $item['id'] ?>" class="btn btn-sm btn-outline-primary me-1"><i class="ti ti-eye"></i></a>
         <a href="<?= APP_URL ?>/pages/edit_report.php?id=<?= $item['id'] ?>" class="btn btn-sm btn-outline-secondary"><i class="ti ti-edit"></i></a>

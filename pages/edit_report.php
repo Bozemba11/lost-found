@@ -2,9 +2,7 @@
 // ============================================================
 // pages/edit_report.php — Edit or delete own item report
 // ============================================================
-require_once __DIR__ . '/../config/app.php';
-require_once __DIR__ . '/../includes/auth.php';
-require_once __DIR__ . '/../includes/helpers.php';
+require_once __DIR__ . '/../includes/bootstrap.php';
 
 require_login();
 $pdo     = db();
