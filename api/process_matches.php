@@ -26,29 +26,38 @@ $pdo = db();
 
 $processed = 0;
 $matches   = 0;
-$limit     = 500; // safety cap per run
+$limit     = 500;   // safety cap per run
+$batchSize = 100;   // drain this many queued ids per DB round-trip
 
 while ($processed < $limit) {
+    $take = min($batchSize, $limit - $processed);
     $stmt = $pdo->prepare(
         "SELECT id, item_id FROM match_queue
          WHERE processed_at IS NULL
          ORDER BY queued_at ASC
-         LIMIT 1"
+         LIMIT $take"
     );
     $stmt->execute();
-    $job = $stmt->fetch();
-    if (!$job) {
+    $jobs = $stmt->fetchAll();
+    if (!$jobs) {
         break;
     }
 
-    try {
-        $matches += match_item($pdo, (int)$job['item_id']);
-    } catch (\Throwable $e) {
-        log_exception($e);
+    foreach ($jobs as $job) {
+        try {
+            $matches += match_item($pdo, (int)$job['item_id']);
+            notify_saved_search_matches($pdo, (int)$job['item_id']);
+        } catch (\Throwable $e) {
+            log_exception($e);
+        }
+        $processed++;
     }
-    $pdo->prepare('UPDATE match_queue SET processed_at=NOW() WHERE id=?')
-        ->execute([(int)$job['id']]);
-    $processed++;
+
+    // Mark the whole drained batch as processed in a single UPDATE instead
+    // of one round-trip per row (the old code issued a query per job).
+    $ids = array_map('intval', array_column($jobs, 'id'));
+    $in  = implode(',', $ids);
+    $pdo->exec("UPDATE match_queue SET processed_at=NOW() WHERE id IN ($in)");
 }
 
 if ($processed > 0) {

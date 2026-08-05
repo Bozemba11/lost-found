@@ -56,8 +56,8 @@ define('APP_TAGLINE', env('APP_TAGLINE', 'Lost & Found at Ardhi University'));
 define('APP_VERSION', env('APP_VERSION', '1.0.0'));
 
 // Marks that the application bootstrap has run. Guarded includes
-// (includes/notifier.php, includes/whatsapp.php) refuse to load
-// when this is missing, preventing direct/unauthorised access.
+// (includes/whatsapp.php) refuse to load when this is missing,
+// preventing direct/unauthorised access.
 define('APP_BOOTSTRAPPED', true);
 
 // Age (in days) after which open items are auto-archived by the

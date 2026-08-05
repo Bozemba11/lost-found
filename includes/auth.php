@@ -35,6 +35,12 @@ function is_logged_in(): bool
 
 /**
  * Fresh copy of the logged-in user, or null.
+ *
+ * The user is re-read from the database on every request (static only
+ * caches within the current request), so account changes — deactivation
+ * (is_active) and role changes — take effect immediately: an inactive or
+ * deleted account is treated as logged out and the session is cleared,
+ * and $_SESSION['user_role'] is kept in sync with the DB.
  */
 function current_user(): ?array
 {
@@ -45,7 +51,14 @@ function current_user(): ?array
     if ($user === false) {
         $stmt = db()->prepare('SELECT * FROM users WHERE id=?');
         $stmt->execute([(int)$_SESSION['user_id']]);
-        $user = $stmt->fetch() ?: null;
+        $row = $stmt->fetch();
+        if (!$row || (int)$row['is_active'] !== 1) {
+            logout_user();
+            $user = null;
+        } else {
+            $_SESSION['user_role'] = $row['role'];
+            $user = $row;
+        }
     }
     return $user;
 }
@@ -53,7 +66,12 @@ function current_user(): ?array
 function require_login(): void
 {
     if (is_logged_in()) {
-        return;
+        // Session may exist but the account may have been deactivated or
+        // deleted since the session was created — validate against the DB.
+        if (current_user() !== null) {
+            return;
+        }
+        logout_user();
     }
     $redirect = $_SERVER['REQUEST_URI'] ?? '';
     $query    = $redirect ? '?redirect=' . urlencode($redirect) : '';
@@ -89,6 +107,12 @@ function login_user(string $email, string $password): ?array
     $user = $stmt->fetch();
 
     if (!$user || !verify_password($password, $user['password'])) {
+        return null;
+    }
+
+    // Deactivated accounts cannot sign in. Return null so the caller
+    // shows the generic error (avoids account enumeration).
+    if ((int)$user['is_active'] !== 1) {
         return null;
     }
 

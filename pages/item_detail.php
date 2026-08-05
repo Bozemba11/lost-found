@@ -18,11 +18,18 @@ $item = $pdo->prepare("
 ");
 $item->execute([$item_id]);
 $item = $item->fetch();
-if (!$item) { http_response_code(404); die("Item not found."); }
+if (!$item) { aru_404(); }
 
 $user   = current_user();
 $errors = [];
 $claim_submitted = false;
+
+// Moderated items are invisible publicly — only the reporter or an
+// admin may view one directly.
+if (!empty($item['is_hidden'])
+    && (!$user || ($user['role'] !== 'admin' && (int)$item['user_id'] !== (int)$user['id']))) {
+    aru_404();
+}
 
 // Handle claim submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
@@ -59,10 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
                         "/pages/item_detail.php?id=$item_id",
                         'claims_updates'
                     );
-                    require_once __DIR__ . '/../includes/notifier.php';
+                    require_once __DIR__ . '/../includes/mailer.php';
+                    require_once __DIR__ . '/../includes/whatsapp.php';
                     if (check_email_pref($item['reporter_id'], 'claims_updates')) {
-                        notify_all_claim_received($item['reporter_id'], $item['reporter_email'], $item['reporter'], $item['title'], $claim_id, $item_id);
+                        notify_claim_received($item['reporter_email'], $item['reporter'], $item['title'], $claim_id, $item_id);
                     }
+                    wa_claim_received($item['reporter_id'], $item['title'], $item_id);
 
                     $claim_submitted = true;
                     set_flash('success', 'Your claim has been submitted. The administrator will review it shortly.');
@@ -95,15 +104,16 @@ $custody_labels = [
 ];
 
 $contact_labels = [
-    'phone' => ['Phone', 'phone', 'success'],
-    'email' => ['Email', 'mail', 'info'],
+    'phone'    => ['Phone', 'phone', 'success'],
+    'email'    => ['Email', 'mail', 'info'],
+    'whatsapp' => ['WhatsApp', 'brand-whatsapp', 'success'],
 ];
 ?>
 <div class="row">
   <div class="col-md-8">
     <div class="card shadow-sm mb-3">
       <?php if ($item['image_path']): ?>
-        <img src="<?= APP_URL ?>/uploads/items/<?= e($item['image_path']) ?>" class="card-img-top" style="max-height:320px;object-fit:contain;background:#f8f9fa" alt="">
+        <img src="<?= image_src('items', $item['image_path'], 'full') ?>" class="card-img-top" style="max-height:320px;object-fit:contain;background:#f8f9fa" alt="" decoding="async">
       <?php endif; ?>
       <div class="card-body">
         <div class="d-flex align-items-start justify-content-between">
@@ -166,15 +176,22 @@ $contact_labels = [
           $pref = $item['contact_preference'] ?? 'phone';
           $val  = $item['contact_value'] ?? '';
           $pref_labels = [
-            'phone' => ['Phone', 'phone', 'success'],
-            'email' => ['Email', 'mail', 'info'],
+            'phone'    => ['Phone', 'phone', 'success'],
+            'email'    => ['Email', 'mail', 'info'],
+            'whatsapp' => ['WhatsApp', 'brand-whatsapp', 'success'],
           ];
           $pl = $pref_labels[$pref] ?? ['Phone', 'phone', 'success'];
         ?>
         <div class="p-3 bg-success-subtle rounded-3 mb-2">
           <span class="chip chip--found mb-2"><i class="ti ti-<?= $pl[1] ?> me-1"></i><?= $pl[0] ?></span>
           <?php if ($val): ?>
-            <p class="mb-0 fs-5 fw-bold text-success mt-1"><?= e($val) ?></p>
+            <?php if ($pref === 'whatsapp'): ?>
+              <?php $wa = preg_replace('/[^0-9]/', '', $val); $wa = (str_starts_with($wa, '255') ? '' : '255') . $wa; ?>
+              <p class="mb-0 fs-5 fw-bold text-success mt-1"><?= e($val) ?></p>
+              <a class="small" href="https://wa.me/<?= $wa ?>" target="_blank" rel="noopener"><i class="ti ti-brand-whatsapp me-1"></i>Chat on WhatsApp</a>
+            <?php else: ?>
+              <p class="mb-0 fs-5 fw-bold text-success mt-1"><?= e($val) ?></p>
+            <?php endif; ?>
           <?php else: ?>
             <p class="mb-0 small text-muted mt-1">Log in to the system to start a conversation with the finder.</p>
           <?php endif; ?>

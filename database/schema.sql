@@ -6,7 +6,9 @@
 --   items.contact_preference  (ENUM phone/email)
 --   items.contact_value
 --   items.ownership_verification
+--   items.verification_questions     (structured finder Q&A, JSON — 008)
 --   items.custody
+--   items.is_high_value              (requires stricter claim verification — 008)
 --   table notification_preferences
 --   table password_resets
 --
@@ -16,11 +18,17 @@
 --   users.role 'staff'
 --   items.returned_image_path       (returned-item photo proof)
 --   items.returned_note / returned_at
+--   items.returned_to               (who physically collected the item)
+--   items.is_hidden                 (admin moderation flag — hidden from public)
 --   items.status 'in_custody'       (distinct from 'claimed' — see below)
+--   table settings                  (key/value admin settings, see migrations/007)
 --   match_log.status / confirmed_at / confirmed_by  (migrations/001)
 --   match_log.score                (weighted similarity, set by the worker)
 --   table match_queue              (async match-check jobs for the cron worker)
 --   claims.admin_note / reject_reason / reviewed_by / reviewed_at
+--   claims.verification_answers / confidence_score   (008)
+--   claims.finder_opinion(_at/_note)                 (008)
+--   claims.status 'appealed' + appeal_* / decision_due_at  (008)
 --   table audit_log                 (admin actions trail)
 --
 -- Item status semantics (one status per item, no collisions):
@@ -103,6 +111,7 @@ CREATE TABLE `locations` (
 -- NOTE: contact_preference, contact_value, ownership_verification
 -- and custody were missing from the schema; the code (report_lost,
 -- report_found, edit_report, my_reports, item_detail, admin) uses them.
+-- contact_preference now also allows 'whatsapp' (see 005 migration).
 -- ------------------------------------------------------------
 CREATE TABLE `items` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -114,14 +123,18 @@ CREATE TABLE `items` (
   `description` TEXT NOT NULL,
   `date_occurred` DATE NOT NULL,
   `image_path` VARCHAR(190) DEFAULT NULL,
-  `contact_preference` ENUM('phone','email') NOT NULL DEFAULT 'phone',
+  `contact_preference` ENUM('phone','email','whatsapp') NOT NULL DEFAULT 'phone',
   `contact_value` VARCHAR(190) DEFAULT NULL,
   `ownership_verification` TEXT DEFAULT NULL,
+  `verification_questions` TEXT DEFAULT NULL,
   `custody` ENUM('kept_by_me','security_office','department_office') DEFAULT NULL,
+  `is_high_value` TINYINT(1) NOT NULL DEFAULT 0,
   `returned_image_path` VARCHAR(190) DEFAULT NULL,
   `returned_note` TEXT DEFAULT NULL,
   `returned_at` DATETIME DEFAULT NULL,
+  `returned_to` VARCHAR(120) DEFAULT NULL,
   `status` ENUM('open','in_custody','claimed','resolved','archived') NOT NULL DEFAULT 'open',
+  `is_hidden` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -129,6 +142,9 @@ CREATE TABLE `items` (
   KEY `idx_items_category_id` (`category_id`),
   KEY `idx_items_location_id` (`location_id`),
   KEY `idx_items_status` (`status`),
+  KEY `idx_items_type_status` (`type`,`status`),
+  KEY `idx_items_status_created` (`status`,`created_at`),
+  FULLTEXT KEY `ft_items_search` (`title`,`description`),
   CONSTRAINT `fk_items_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_items_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`),
   CONSTRAINT `fk_items_location` FOREIGN KEY (`location_id`) REFERENCES `locations` (`id`)
@@ -178,12 +194,22 @@ CREATE TABLE `claims` (
   `claimant_id` INT UNSIGNED NOT NULL,
   `proof_description` TEXT NOT NULL,
   `proof_image` VARCHAR(190) DEFAULT NULL,
-  `status` ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  `verification_answers` TEXT DEFAULT NULL,
+  `confidence_score` INT UNSIGNED NOT NULL DEFAULT 0,
+  `finder_opinion` ENUM('pending','confirm','object','no_opinion') NOT NULL DEFAULT 'pending',
+  `finder_opinion_at` DATETIME DEFAULT NULL,
+  `finder_opinion_note` TEXT DEFAULT NULL,
+  `status` ENUM('pending','approved','rejected','appealed') NOT NULL DEFAULT 'pending',
   `reference_code` VARCHAR(40) DEFAULT NULL,
   `admin_note` TEXT DEFAULT NULL,
   `reject_reason` VARCHAR(255) DEFAULT NULL,
+  `appeal_reason` TEXT DEFAULT NULL,
+  `appeal_decision` ENUM('none','upheld','dismissed') NOT NULL DEFAULT 'none',
+  `appeal_decision_by` INT UNSIGNED DEFAULT NULL,
+  `appeal_decision_at` DATETIME DEFAULT NULL,
   `reviewed_by` INT UNSIGNED DEFAULT NULL,
   `reviewed_at` DATETIME DEFAULT NULL,
+  `decision_due_at` DATETIME DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -201,9 +227,11 @@ CREATE TABLE `notifications` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `user_id` INT UNSIGNED NOT NULL,
   `type` VARCHAR(40) NOT NULL DEFAULT 'general',
+  `priority` ENUM('critical','high','medium','low') NOT NULL DEFAULT 'medium',
   `message` TEXT NOT NULL,
   `link` VARCHAR(255) DEFAULT NULL,
   `is_read` TINYINT(1) NOT NULL DEFAULT 0,
+  `deleted_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_notifications_user` (`user_id`,`is_read`),
@@ -214,17 +242,16 @@ CREATE TABLE `notifications` (
 -- notification_preferences
 -- Backed by pages/notification_settings.php + includes/helpers.php
 -- (get_notification_prefs / save_notification_prefs).
+-- community_broadcasts / priority_items / frequency were removed
+-- as dead prefs (see 006 migration).
 -- ------------------------------------------------------------
 CREATE TABLE `notification_preferences` (
   `user_id` INT UNSIGNED NOT NULL,
   `in_app` TINYINT(1) NOT NULL DEFAULT 1,
   `email` TINYINT(1) NOT NULL DEFAULT 1,
   `whatsapp` TINYINT(1) NOT NULL DEFAULT 0,
-  `community_broadcasts` TINYINT(1) NOT NULL DEFAULT 1,
-  `priority_items` TINYINT(1) NOT NULL DEFAULT 1,
   `potential_matches` TINYINT(1) NOT NULL DEFAULT 1,
   `claims_updates` TINYINT(1) NOT NULL DEFAULT 1,
-  `frequency` ENUM('realtime','daily','weekly') NOT NULL DEFAULT 'realtime',
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`),
@@ -282,6 +309,18 @@ INSERT INTO `locations` (`id`, `name`) VALUES
 -- It creates the admin + security users with password_hash() of the
 -- passwords you provide (via ADMIN_PASSWORD / SECURITY_PASSWORD env or
 -- an interactive prompt), so no usable credential ever ships in the repo.
+
+-- ------------------------------------------------------------
+-- settings
+-- Key/value configuration editable from admin/settings.php.
+-- Values fall back to the environment defaults when unset.
+-- ------------------------------------------------------------
+CREATE TABLE `settings` (
+  `setting_key`   VARCHAR(80) NOT NULL,
+  `setting_value` TEXT DEFAULT NULL,
+  `updated_at`    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ------------------------------------------------------------
 -- audit_log

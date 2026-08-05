@@ -21,8 +21,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $desc        = sanitize($_POST['description'] ?? '');
         $date        = sanitize($_POST['date_occurred'] ?? '');
         $raw_pref   = $_POST['contact_preference'] ?? 'phone';
-        // Map 'whatsapp' to 'phone' (DB ENUM only allows phone/email)
-        $contact_pref = in_array($raw_pref, ['phone','whatsapp']) ? 'phone' : ($raw_pref === 'email' ? 'email' : 'phone');
+        // 'whatsapp' is a real contact option (DB ENUM allows phone/email/whatsapp)
+        $contact_pref = in_array($raw_pref, ['phone', 'email', 'whatsapp'], true) ? $raw_pref : 'phone';
         $contact_val = sanitize($_POST['contact_value'] ?? '');
         $verify      = sanitize($_POST['ownership_verification'] ?? '');
 
@@ -31,7 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strlen($title) < 3) $errors['title'] = "Title is required (min 3 chars).";
         if (strlen($desc) < 10) $errors['description'] = "Description is required (min 10 chars).";
         if (!$date) $errors['date_occurred'] = "Date is required.";
-        if (in_array($contact_pref, ['phone','whatsapp']) && !preg_match('/^[\d\s\+\-\(\)]{7,20}$/', $contact_val)) {
+        if (in_array($contact_pref, ['phone', 'whatsapp'], true) && !preg_match('/^[\d\s\+\-\(\)]{7,20}$/', $contact_val)) {
             $errors['contact_value'] = "Please enter a valid phone number.";
         }
         if ($contact_pref === 'email' && !filter_var($contact_val, FILTER_VALIDATE_EMAIL)) {
@@ -59,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $item_id = (int)$pdo->lastInsertId();
                 queue_match($item_id);
+                invalidate_stats_cache();
 
                 $_SESSION['report_success'] = ['type' => 'lost'];
                 header("Location: " . APP_URL . "/pages/report_found_success.php?type=lost");
@@ -83,7 +84,7 @@ require_once __DIR__ . '/../includes/header.php';
     <section class="report-hero" style="background-image:url('<?= APP_URL ?>/assets/images/report-lost-banner.png')" role="img" aria-label="Report a lost item">
       <div>
         <span class="report-hero__eyebrow"><i class="ti ti-search"></i><?= e(APP_NAME) ?></span>
-        <h1 class="h2 mt-2 mb-0 text-white">Report a Lost Item</h1>
+        <h1 class="h2 mt-2 mb-0">Report a Lost Item</h1>
       </div>
     </section>
 
@@ -196,7 +197,7 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
 
             <div class="text-end mt-4">
-              <button type="button" onclick="goToStep2()" class="btn btn-success btn-lg">
+              <button type="button" onclick="goToStep2()" class="btn btn-primary btn-lg">
                 Next: Contact Details <i class="ti ti-arrow-right ms-1"></i>
               </button>
             </div>
@@ -265,7 +266,7 @@ require_once __DIR__ . '/../includes/header.php';
               <button type="button" onclick="goToStep1()" class="btn btn-outline-secondary fw-bold py-3" style="flex:1">
                 <i class="ti ti-arrow-left me-2"></i>Back
               </button>
-              <button type="submit" class="btn btn-success fw-bold py-3" style="flex:2">
+              <button type="submit" class="btn btn-primary fw-bold py-3" style="flex:2">
                 <i class="ti ti-search me-1"></i>Submit Lost Item Report
               </button>
             </div>

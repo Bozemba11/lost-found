@@ -13,9 +13,19 @@ php_value post_max_size 6M
 php_value max_execution_time 60
 php_value max_input_time 120
 
+# ── Clean error pages ───────────────────────────────────────
+# Adjust the 404 path if the app is installed in a subdirectory
+# (e.g. ErrorDocument 404 /lost-found-aru/404.php).
+ErrorDocument 404 /404.php
+
 # ── Hardening ───────────────────────────────────────────────
 Options -Indexes
 ServerSignature Off
+
+# Never serve the .env secrets file as plain text.
+<FilesMatch "^\.env$">
+  Require all denied
+</FilesMatch>
 
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"

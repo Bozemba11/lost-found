@@ -98,7 +98,7 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
           </div>
 
-          <button type="submit" class="btn btn-success w-100 py-3 fw-bold">
+          <button type="submit" class="btn btn-primary w-100 py-3 fw-bold">
             <i class="ti ti-login me-1"></i>Sign In
           </button>
         </form>

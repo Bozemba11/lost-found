@@ -27,14 +27,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
             if ($i) {
                 $note = trim(sanitize($_POST['returned_note'] ?? ''));
 
+                // Who physically collected the item? An approved claimant is
+                // the natural recipient; an unclaimed custody item MUST have
+                // a recipient recorded, otherwise we resolve an item with no
+                // record of who took it.
+                $claimant = $pdo->prepare(
+                    "SELECT cl.claimant_id, u.email, u.full_name
+                     FROM claims cl JOIN users u ON u.id = cl.claimant_id
+                     WHERE cl.item_id=? AND cl.status='approved' LIMIT 1"
+                );
+                $claimant->execute([$itemId]);
+                $ca = $claimant->fetch();
+
+                $returnedTo = $ca ? $ca['full_name'] : trim(sanitize($_POST['returned_to'] ?? ''));
+                if ($returnedTo === '') {
+                    set_flash('error', "Item #{$itemId} has no approved claimant — enter who collected the item before resolving it.");
+                    header('Location: ' . APP_URL . '/admin/return.php');
+                    exit;
+                }
+
                 $img = null;
                 if (!empty($_FILES['returned_image']['name'])) {
                     $img = upload_image($_FILES['returned_image'], UPLOAD_ITEMS);
                 }
 
                 $pdo->prepare(
-                    "UPDATE items SET status='resolved', returned_at=NOW(), returned_note=?, returned_image_path=? WHERE id=?"
-                )->execute([$note ?: null, $img, $itemId]);
+                    "UPDATE items SET status='resolved', returned_at=NOW(), returned_to=?, returned_note=?, returned_image_path=? WHERE id=?"
+                )->execute([$returnedTo, $note ?: null, $img, $itemId]);
+                invalidate_stats_cache();
 
                 // Notify the finder (owner) — resolved
                 add_notification($i['user_id'],
@@ -45,13 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
                 }
 
                 // Notify the approved claimant — collected
-                $claimant = $pdo->prepare(
-                    "SELECT cl.claimant_id, u.email, u.full_name
-                     FROM claims cl JOIN users u ON u.id = cl.claimant_id
-                     WHERE cl.item_id=? AND cl.status='approved' LIMIT 1"
-                );
-                $claimant->execute([$itemId]);
-                if ($ca = $claimant->fetch()) {
+                if ($ca) {
                     add_notification($ca['claimant_id'],
                         "Your claim for '{$i['title']}' has been finalized — the item has been returned.",
                         '/pages/item_detail.php?id=' . $itemId, 'claims_updates');
@@ -60,8 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
                     }
                 }
 
-                log_audit('return', 'item', $itemId, $note ?: 'Marked as returned/resolved', $admin_id);
-                set_flash('success', "Item #{$itemId} marked as returned (resolved).");
+                log_audit('return', 'item', $itemId, "Returned to: {$returnedTo}" . ($note ? " — {$note}" : ''), $admin_id);
+                set_flash('success', "Item #{$itemId} marked as returned (resolved) to {$returnedTo}.");
             } else {
                 set_flash('error', 'Item not found or not awaiting return.');
             }
@@ -76,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
 
 // Items awaiting return (claimed) + recently resolved
 $awaiting = $pdo->query(
-    "     SELECT i.id, i.title, i.type,
+    "     SELECT i.id, i.title, i.type, i.status,
             u.full_name AS finder_name, u.email AS finder_email,
             cl.claimant_id, clu.full_name AS claimant_name, cl.reference_code
      FROM items i
@@ -88,7 +102,7 @@ $awaiting = $pdo->query(
 )->fetchAll();
 
 $recent_resolved = $pdo->query(
-    "SELECT i.id, i.title, i.type, i.returned_at, i.returned_note, i.returned_image_path
+    "SELECT i.id, i.title, i.type, i.status, i.returned_at, i.returned_to, i.returned_note, i.returned_image_path
      FROM items i
      WHERE i.status='resolved' AND i.returned_at IS NOT NULL
      ORDER BY i.returned_at DESC LIMIT 10"
@@ -139,7 +153,18 @@ require_once __DIR__ . '/../includes/admin_header.php';
                       <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body">
-                      <p class="small text-muted">Confirm that <strong><?= e($it['title']) ?></strong> was handed back to the owner.</p>
+                      <p class="small text-muted">Confirm that <strong><?= e($it['title']) ?></strong> was handed back.</p>
+                      <?php if ($it['claimant_name']): ?>
+                        <input type="hidden" name="returned_to" value="<?= e($it['claimant_name']) ?>">
+                        <p class="small mb-3">Returning to <strong><?= e($it['claimant_name']) ?></strong><?php if ($it['reference_code']): ?> <span class="text-muted">(Ref: <?= e($it['reference_code']) ?>)</span><?php endif; ?></p>
+                      <?php else: ?>
+                        <div class="mb-3">
+                          <label class="form-label small">Collected by (name) <span class="text-danger">*</span></label>
+                          <input type="text" name="returned_to" class="form-control form-control-sm admin-form-control" required
+                            placeholder="e.g. John Doe — Student ID 12345" value="<?= e($_POST['returned_to'] ?? '') ?>">
+                          <div class="form-text small text-warning">This item has no approved claimant — record who physically collected it.</div>
+                        </div>
+                      <?php endif; ?>
                       <div class="mb-3">
                         <label class="form-label small">Return Photo <span class="text-muted">(optional)</span></label>
                         <input type="file" name="returned_image" class="form-control form-control-sm admin-form-control" accept="image/jpeg,image/png,image/webp">
@@ -175,11 +200,12 @@ require_once __DIR__ . '/../includes/admin_header.php';
   <div class="panel-body">
     <div class="table-responsive">
       <table class="table ops-table">
-        <thead><tr><th>Item</th><th>Returned At</th><th>Note</th><th>Photo</th></tr></thead>
+        <thead><tr><th>Item</th><th>Returned To</th><th>Returned At</th><th>Note</th><th>Photo</th></tr></thead>
         <tbody>
         <?php foreach ($recent_resolved as $rr): ?>
         <tr>
           <td><a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= (int)$rr['id'] ?>"><?= e($rr['title']) ?></a></td>
+          <td><?= e($rr['returned_to'] ?? '—') ?></td>
           <td><span class="text-muted" style="font-size:0.78rem"><?= fmt_date($rr['returned_at']) ?></span></td>
           <td><?= e($rr['returned_note'] ?? '—') ?></td>
           <td>

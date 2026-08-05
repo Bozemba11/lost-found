@@ -26,6 +26,18 @@ require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/auth.php';
 
+// ── Clean 404 ───────────────────────────────────────────────
+/**
+ * Render the clean 404 page and stop. Use whenever a requested
+ * resource doesn't exist (e.g. item_detail.php?id=X with no row).
+ * Delegates to the standalone root 404.php (zero deps).
+ */
+function aru_404(): never
+{
+    require_once __DIR__ . '/../404.php';
+    exit;
+}
+
 // ── Error rendering (web) ────────────────────────────────────
 function aru_render_error_page(Throwable $e): void
 {
@@ -49,16 +61,17 @@ function aru_render_error_page(Throwable $e): void
         . '<title>' . e($title) . ' — ' . e(APP_NAME) . '</title>'
         . '<style>'
         . 'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;'
-        . 'background:#f4f6f8;color:#1f2937;display:flex;align-items:center;'
+        . 'background:#fafaf9;color:#1c1917;display:flex;align-items:center;'
         . 'justify-content:center;min-height:100vh;margin:0;padding:24px}'
-        . '.card{background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08);'
+        . '.card{background:#fff;border:1px solid #e7e5e4;border-radius:16px;'
+        . 'box-shadow:0 8px 24px rgba(28,25,23,.08);'
         . 'max-width:560px;width:100%;padding:40px}'
-        . '.logo{width:52px;height:52px;background:#1e3a8a;color:#fff;border-radius:14px;'
+        . '.logo{width:52px;height:52px;background:#c2410c;color:#fff;border-radius:14px;'
         . 'display:flex;align-items:center;justify-content:center;font-weight:800;'
         . 'font-size:18px;margin-bottom:20px}'
-        . 'h1{font-size:22px;margin:0 0 8px}pre{background:#111827;color:#f9fafb;'
+        . 'h1{font-size:22px;margin:0 0 8px}pre{background:#1c1917;color:#fafaf9;'
         . 'padding:14px;border-radius:10px;overflow:auto;font-size:12px}'
-        . 'a{color:#1e3a8a}code{background:#f3f4f6;padding:2px 6px;border-radius:6px}'
+        . 'a{color:#c2410c}code{background:#f5f5f4;padding:2px 6px;border-radius:6px}'
         . '</style></head><body><div class="card"><div class="logo">ARU</div>'
         . $body
         . '<p style="margin-top:24px"><a href="' . e(APP_URL) . '">&larr; Back to '

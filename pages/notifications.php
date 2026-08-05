@@ -8,7 +8,7 @@ require_login();
 $pdo = db();
 $uid = (int)$_SESSION['user_id'];
 
-// â”€â”€ Handle mark-read actions (POST + CSRF only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Handle mark-read actions (POST + CSRF only) ────────────
 // Notifications are NO LONGER auto-marked-read on page load,
 // so the unread badge keeps working until the user acts.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -20,6 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'mark_all_read') {
         $pdo->prepare("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0")->execute([$uid]);
+        clear_unread_cache($uid);
         set_flash('success', 'All notifications marked as read.');
         header('Location: ' . APP_URL . '/pages/notifications.php');
         exit;
@@ -27,11 +28,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'mark_read' && !empty($_POST['id'])) {
         $pdo->prepare("UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?")->execute([(int)$_POST['id'], $uid]);
+        clear_unread_cache($uid);
         // A single click on an unread notification marks it read AND carries the
         // user to the target — no more dead clicks that leave the item unread.
         $redirect = trim((string)($_POST['redirect'] ?? ''));
         // Guard against open redirects: only internal absolute paths are allowed
         // (must start with '/' but NOT '//', which would be protocol-relative).
+        $ajax = isset($_SERVER['HTTP_X_REQUESTED_WITH']) && $_SERVER['HTTP_X_REQUESTED_WITH'] === 'XMLHttpRequest';
+        if ($ajax) {
+            header('Content-Type: application/json');
+            echo json_encode(['ok' => true, 'id' => (int)$_POST['id']]);
+            exit;
+        }
         if ($redirect !== '' && $redirect[0] === '/' && !str_starts_with($redirect, '//')) {
             header('Location: ' . APP_URL . $redirect);
         } else {
@@ -93,7 +101,7 @@ require_once __DIR__ . '/../includes/header.php';
 <?php else: ?>
   <div class="list-group shadow-sm">
     <?php foreach ($notifs as $n): ?>
-    <div class="list-group-item list-group-item-action d-flex justify-content-between align-items-start gap-3 <?= empty($n['is_read']) ? 'bg-white' : 'opacity-75' ?>">
+    <div class="list-group-item list-group-item-action d-flex justify-content-between align-items-start gap-3 <?= empty($n['is_read']) ? 'bg-white' : 'opacity-75' ?>" data-notif-id="<?= (int)$n['id'] ?>" data-read="<?= empty($n['is_read'])?'0':'1' ?>">
       <div class="d-flex align-items-start gap-2">
         <i class="ti <?= empty($n['is_read']) ? 'ti-bell-ringing' : 'ti-bell-off' ?> text-primary mt-1 flex-shrink-0"></i>
         <div>
@@ -103,18 +111,23 @@ require_once __DIR__ . '/../includes/header.php';
           </small>
         </div>
       </div>
-      <?php if ($n['link']): ?>
+      <div class="d-flex gap-2 align-items-center flex-shrink-0">
         <?php if (empty($n['is_read'])): ?>
-          <form method="POST" class="flex-shrink-0">
-            <?= csrf_field() ?>
-            <input type="hidden" name="id" value="<?= (int)$n['id'] ?>">
-            <input type="hidden" name="redirect" value="<?= e($n['link']) ?>">
-            <button type="submit" name="action" value="mark_read" class="btn btn-sm btn-outline-primary text-nowrap"><i class="ti ti-arrow-right me-1"></i>View</button>
-          </form>
-        <?php else: ?>
-          <a href="<?= APP_URL . e($n['link']) ?>" class="btn btn-sm btn-outline-primary text-nowrap flex-shrink-0"><i class="ti ti-arrow-right me-1"></i>View</a>
+          <button type="button" class="btn btn-sm btn-outline-secondary mark-read" data-id="<?= (int)$n['id'] ?>" data-nocontinue="1" aria-label="Mark as read"><i class="ti ti-check"></i></button>
         <?php endif; ?>
-      <?php endif; ?>
+        <?php if ($n['link']): ?>
+          <?php if (empty($n['is_read'])): ?>
+            <form method="POST" class="d-inline">
+              <?= csrf_field() ?>
+              <input type="hidden" name="id" value="<?= (int)$n['id'] ?>">
+              <input type="hidden" name="redirect" value="<?= e($n['link']) ?>">
+              <button type="submit" name="action" value="mark_read" class="btn btn-sm btn-outline-primary text-nowrap"><i class="ti ti-arrow-right me-1"></i>View</button>
+            </form>
+          <?php else: ?>
+            <a href="<?= APP_URL . e($n['link']) ?>" class="btn btn-sm btn-outline-primary text-nowrap"><i class="ti ti-arrow-right me-1"></i>View</a>
+          <?php endif; ?>
+        <?php endif; ?>
+      </div>
     </div>
     <?php endforeach; ?>
   </div>
@@ -131,4 +144,62 @@ require_once __DIR__ . '/../includes/header.php';
   </nav>
   <?php endif; ?>
 <?php endif; ?>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  function updateUnreadBadge(delta) {
+    var heading = document.querySelector('h5 .badge');
+    if (heading) {
+      var n = parseInt(heading.textContent, 10) - delta;
+      if (n <= 0) {
+        heading.remove();
+        var markAll = document.querySelector('form button[name="action"][value="mark_all_read"]');
+        if (markAll) markAll.closest('form').remove();
+      } else {
+        heading.textContent = n + ' unread';
+      }
+    }
+    var navBadge = document.querySelector('.navbar-aru .badge-count');
+    if (navBadge) {
+      var n = parseInt(navBadge.textContent, 10) - delta;
+      if (n <= 0) navBadge.remove();
+      else if (n > 9) navBadge.textContent = '9+';
+      else navBadge.textContent = n;
+    }
+    var countLabel = document.querySelector('.text-muted.small');
+    if (countLabel && /total/.test(countLabel.textContent)) {
+      var parts = countLabel.textContent.trim().split(' ');
+      var total = parseInt(parts[0], 10);
+      if (!isNaN(total)) countLabel.textContent = (total) + ' total';
+    }
+  }
+
+  document.querySelectorAll('.mark-read').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var id = btn.getAttribute('data-id');
+      var form = new FormData();
+      form.append('csrf_token', '<?= e(csrf_token()) ?>');
+      form.append('action', 'mark_read');
+      form.append('id', id);
+      fetch(window.location.href, { method: 'POST', body: form, headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (!d.ok) return;
+          var row = document.querySelector('[data-notif-id="' + id + '"]');
+          if (row) {
+            row.setAttribute('data-read', '1');
+            row.classList.remove('bg-white');
+            row.classList.add('opacity-75');
+            var badge = row.querySelector('.badge.bg-danger');
+            if (badge) badge.remove();
+            var check = row.querySelector('.mark-read');
+            if (check) check.remove();
+          }
+          updateUnreadBadge(1);
+        })
+        .catch(function() {});
+    });
+  });
+});
+</script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

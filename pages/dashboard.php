@@ -45,7 +45,7 @@ $recent = $pdo->query("
   FROM items i
   JOIN locations l ON l.id = i.location_id
   JOIN categories c ON c.id = i.category_id
-  WHERE i.status='open'
+  WHERE i.status='open' AND i.is_hidden = 0
   ORDER BY i.created_at DESC
   LIMIT 1
 ")->fetch();
@@ -132,7 +132,7 @@ require_once __DIR__ . '/../includes/header.php';
         <div class="card-body">
           <div class="d-flex gap-3">
             <?php if (!empty($recent['image_path'])): ?>
-              <img src="<?= APP_URL ?>/uploads/items/<?= e($recent['image_path']) ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover">
+              <img src="<?= image_src('items', $recent['image_path'], 'thumb') ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover" loading="lazy" decoding="async">
             <?php else: ?>
               <img src="<?= category_placeholder_image($recent['cat_name']) ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover"
                 onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
@@ -142,7 +142,7 @@ require_once __DIR__ . '/../includes/header.php';
               <span class="badge bg-success-subtle text-success text-uppercase mb-2"><?= e($recent['type']) ?></span>
               <p class="fw-semibold mb-1"><?= e($recent['title']) ?></p>
               <p class="text-muted small mb-0"><?= e($recent['loc_name']) ?> &bull; <?= time_ago($recent['created_at']) ?></p>
-              <p class="btn btn-success w-100 mt-3 py-2 small fw-semibold">View Details</p>
+              <p class="btn btn-primary w-100 mt-3 py-2 small fw-semibold">View Details</p>
             </div>
           </div>
         </div>

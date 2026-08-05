@@ -13,7 +13,7 @@ $user    = current_user();
 $item = $pdo->prepare("SELECT * FROM items WHERE id=?");
 $item->execute([$item_id]);
 $item = $item->fetch();
-if (!$item) { http_response_code(404); die("Item not found."); }
+if (!$item) { aru_404(); }
 if ($item['user_id'] !== $uid && $user['role'] !== 'admin') {
     http_response_code(403); die("Access denied.");
 }
@@ -26,10 +26,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
     // DELETE
     if (isset($_POST['action']) && $_POST['action'] === 'delete') {
         try {
-            if ($item['image_path'] && file_exists(UPLOAD_ITEMS . $item['image_path'])) {
-                unlink(UPLOAD_ITEMS . $item['image_path']);
-            }
+            delete_upload('items', $item['image_path']);
             $pdo->prepare("DELETE FROM items WHERE id=?")->execute([$item_id]);
+            invalidate_stats_cache();
             set_flash('success', 'Report deleted successfully.');
         } catch (\PDOException $e) {
             log_exception($e);
@@ -47,13 +46,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
     $date   = sanitize($_POST['date_occurred'] ?? '');
     $verify = sanitize($_POST['ownership_verification'] ?? '');
 
+    // Structured verification questions (weakness 1)
+    $vq = [];
+    foreach (range(0, 2) as $i) {
+        $q = trim(sanitize($_POST['vq_q_' . $i] ?? ''));
+        $a = trim(sanitize($_POST['vq_a_' . $i] ?? ''));
+        if ($q !== '' || $a !== '') {
+            $vq[] = ['q' => $q, 'a' => $a];
+        }
+    }
+    $vq_json = $vq ? json_encode($vq, JSON_UNESCAPED_UNICODE) : null;
+    $high_value = $type === 'found' && is_high_value_category($cat) ? 1 : 0;
+
     // Found-item-specific fields
     $custody = null;
     $contact = $item['contact_preference'];
     $contact_val = $item['contact_value'];
     if ($type === 'found') {
         $custody = in_array($_POST['custody'] ?? '', ['kept_by_me','security_office','department_office']) ? $_POST['custody'] : $item['custody'];
-        $contact = in_array($_POST['contact_preference'] ?? '', ['phone','email']) ? $_POST['contact_preference'] : ($item['contact_preference'] ?? 'phone');
+        $contact = in_array($_POST['contact_preference'] ?? '', ['phone','email','whatsapp']) ? $_POST['contact_preference'] : ($item['contact_preference'] ?? 'phone');
         $contact_val = sanitize($_POST['contact_value'] ?? $item['contact_value'] ?? '');
     }
 
@@ -66,18 +77,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
         $uploaded = upload_image($_FILES['image'], UPLOAD_ITEMS);
         if (!$uploaded) { $errors['image'] = "Image must be JPG, PNG, or WEBP under 5 MB."; }
         else {
-            // Remove old image
-            if ($item['image_path'] && file_exists(UPLOAD_ITEMS . $item['image_path'])) {
-                unlink(UPLOAD_ITEMS . $item['image_path']);
-            }
+            // Remove old image (+ its WebP variants)
+            delete_upload('items', $item['image_path']);
             $new_img = $uploaded;
         }
     }
 
     if (empty($errors)) {
         try {
-            $pdo->prepare("UPDATE items SET type=?,category_id=?,location_id=?,title=?,description=?,date_occurred=?,image_path=?,custody=?,contact_preference=?,contact_value=?,ownership_verification=? WHERE id=?")
-                ->execute([$type,$cat,$loc,$title,$desc,$date,$new_img,$custody,$contact,$contact_val ?: null,$verify ?: null,$item_id]);
+            $pdo->prepare("UPDATE items SET type=?,category_id=?,location_id=?,title=?,description=?,date_occurred=?,image_path=?,custody=?,contact_preference=?,contact_value=?,ownership_verification=?,verification_questions=?,is_high_value=? WHERE id=?")
+                ->execute([$type,$cat,$loc,$title,$desc,$date,$new_img,$custody,$contact,$contact_val ?: null,$verify ?: null,$vq_json,$high_value,$item_id]);
+            invalidate_stats_cache();
             set_flash('success','Report updated successfully.');
             header("Location: " . APP_URL . "/pages/item_detail.php?id=$item_id"); exit;
         } catch (\PDOException $e) {
@@ -208,8 +218,7 @@ require_once __DIR__ . '/../includes/header.php';
               <div class="card-radio-group">              <label class="card-radio card-radio--tone" for="editCustodyMe">
                 <input type="radio" name="custody" value="kept_by_me" id="editCustodyMe"
                   <?= ($item['custody']??'')==='kept_by_me'?'checked':'' ?>>
-                <span class="card-radio__icon">
-                  <img src="https://picsum.photos/seed/personal-belongings/80/80" alt="" loading="lazy">
+                <span class="card-radio__icon card-radio__icon--custody-me">
                   <i class="ti ti-user"></i>
                 </span>
                 <span class="card-radio__check"><i class="ti ti-check"></i></span>
@@ -219,8 +228,7 @@ require_once __DIR__ . '/../includes/header.php';
               <label class="card-radio card-radio--tone" for="editCustodySecurity">
                 <input type="radio" name="custody" value="security_office" id="editCustodySecurity"
                   <?= ($item['custody']??'')==='security_office'?'checked':'' ?>>
-                <span class="card-radio__icon">
-                  <img src="https://picsum.photos/seed/campus-security/80/80" alt="" loading="lazy">
+                <span class="card-radio__icon card-radio__icon--custody-security">
                   <i class="ti ti-shield"></i>
                 </span>
                 <span class="card-radio__check"><i class="ti ti-check"></i></span>
@@ -230,8 +238,7 @@ require_once __DIR__ . '/../includes/header.php';
               <label class="card-radio card-radio--tone" for="editCustodyDept">
                 <input type="radio" name="custody" value="department_office" id="editCustodyDept"
                   <?= ($item['custody']??'')==='department_office'?'checked':'' ?>>
-                <span class="card-radio__icon">
-                  <img src="https://picsum.photos/seed/university-faculty/80/80" alt="" loading="lazy">
+                <span class="card-radio__icon card-radio__icon--custody-dept">
                   <i class="ti ti-building-skyscraper"></i>
                 </span>
                 <span class="card-radio__check"><i class="ti ti-check"></i></span>
@@ -247,8 +254,7 @@ require_once __DIR__ . '/../includes/header.php';
               <label class="card-radio card-radio--contact" for="editContactPhone">
                 <input type="radio" name="contact_preference" value="phone" id="editContactPhone"
                   <?= ($item['contact_preference']??'')==='phone'?'checked':'' ?>>
-                <span class="card-radio__icon">
-                  <img src="https://picsum.photos/seed/phone-contact/80/80" alt="" loading="lazy">
+                <span class="card-radio__icon card-radio__icon--contact-phone">
                   <i class="ti ti-phone"></i>
                 </span>
                 <span class="card-radio__check"><i class="ti ti-check"></i></span>
@@ -258,13 +264,22 @@ require_once __DIR__ . '/../includes/header.php';
               <label class="card-radio card-radio--contact" for="editContactEmail">
                 <input type="radio" name="contact_preference" value="email" id="editContactEmail"
                   <?= ($item['contact_preference']??'')==='email'?'checked':'' ?>>
-                <span class="card-radio__icon">
-                  <img src="https://picsum.photos/seed/email-contact/80/80" alt="" loading="lazy">
+                <span class="card-radio__icon card-radio__icon--contact-email">
                   <i class="ti ti-mail"></i>
                 </span>
                 <span class="card-radio__check"><i class="ti ti-check"></i></span>
                 <span class="card-radio__label">Email</span>
                 <span class="card-radio__desc">Share your email address with the verified owner</span>
+              </label>
+              <label class="card-radio card-radio--contact" for="editContactWhatsApp">
+                <input type="radio" name="contact_preference" value="whatsapp" id="editContactWhatsApp"
+                  <?= ($item['contact_preference']??'')==='whatsapp'?'checked':'' ?>>
+                <span class="card-radio__icon card-radio__icon--contact-whatsapp">
+                  <i class="ti ti-brand-whatsapp"></i>
+                </span>
+                <span class="card-radio__check"><i class="ti ti-check"></i></span>
+                <span class="card-radio__label">WhatsApp</span>
+                <span class="card-radio__desc">Share your WhatsApp number with the verified owner</span>
               </label>
               </div>
             </div>
@@ -308,8 +323,8 @@ document.addEventListener('DOMContentLoaded', function() {
     if (!contactValueWrap || !contactRadios.length) return;
     const selected = document.querySelector('input[name="contact_preference"]:checked')?.value;
     const label = contactValueWrap.querySelector('.form-label');
-    if (label) label.textContent = selected === 'phone' ? 'Phone Number' : 'Email Address';
-    contactValue.placeholder = selected === 'phone' ? 'e.g. 0712 345 678' : 'e.g. you@example.com';
+    if (label) label.textContent = selected === 'email' ? 'Email Address' : (selected === 'whatsapp' ? 'WhatsApp Number' : 'Phone Number');
+    contactValue.placeholder = selected === 'email' ? 'e.g. you@example.com' : 'e.g. 0712 345 678';
   }
 
   typeRadios.forEach(r => r.addEventListener('change', toggleFoundFields));

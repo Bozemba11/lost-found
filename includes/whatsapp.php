@@ -98,25 +98,6 @@ function wa_build_message(string $body): string {
 // ─── NOTIFICATION FUNCTIONS ─────────────────────────────────
 
 /**
- * Notify a lost-item reporter via WhatsApp about a possible match.
- */
-function wa_match(int $user_id, string $lost_title, string $found_title, int $found_id): void {
-    $info = wa_user_info($user_id);
-    if (!$info) return;
-
-    $url = APP_URL . "/pages/item_detail.php?id=" . $found_id;
-    $msg = wa_build_message(
-        "*Match Found!*\n"
-        . "A found item may match your lost report.\n\n"
-        . "*Your Lost Item:* $lost_title\n"
-        . "*Found Item:* $found_title\n\n"
-        . "View details: $url"
-    );
-
-    send_whatsapp($info['phone'], $info['api_key'], $msg);
-}
-
-/**
  * Notify a finder via WhatsApp that a claim was submitted on their found item.
  */
 function wa_claim_received(int $finder_id, string $item_title, int $item_id): void {

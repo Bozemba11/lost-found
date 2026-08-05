@@ -131,8 +131,9 @@ require_once __DIR__ . '/../includes/header.php';
         <?php if ($cl['status'] === 'approved' && $cl['contact_preference']): ?>
           <?php
             $pref_labels = [
-              'phone' => ['Phone', 'phone'],
-              'email' => ['Email', 'mail'],
+              'phone'    => ['Phone', 'phone'],
+              'email'    => ['Email', 'mail'],
+              'whatsapp' => ['WhatsApp', 'brand-whatsapp'],
             ];
             $cp = $pref_labels[$cl['contact_preference']] ?? ['Phone', 'phone'];
           ?>

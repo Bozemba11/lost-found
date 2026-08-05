@@ -31,8 +31,8 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.min.css" rel="stylesheet">
-  <link href="<?= APP_URL ?>/assets/css/style.css" rel="stylesheet">
-  <link href="<?= APP_URL ?>/assets/css/admin.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/css/style.min.css?v=<?= e(APP_VERSION) ?>" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/css/admin.min.css?v=<?= e(APP_VERSION) ?>" rel="stylesheet">
 </head>
 <body class="admin-body">
 
@@ -70,8 +70,17 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
       <a href="<?= APP_URL ?>/admin/return.php" class="nav-item <?= $current_page === 'return.php' ? 'active' : '' ?>">
         <i class="ti ti-circle-check"></i><span>Returns</span>
       </a>
+      <a href="<?= APP_URL ?>/admin/moderation.php" class="nav-item <?= $current_page === 'moderation.php' ? 'active' : '' ?>">
+        <i class="ti ti-eye-off"></i><span>Moderation</span>
+      </a>
       <a href="<?= APP_URL ?>/admin/audit_log.php" class="nav-item <?= $current_page === 'audit_log.php' ? 'active' : '' ?>">
         <i class="ti ti-history"></i><span>Audit Log</span>
+      </a>
+      <a href="<?= APP_URL ?>/admin/settings.php" class="nav-item <?= $current_page === 'settings.php' ? 'active' : '' ?>">
+        <i class="ti ti-adjustments"></i><span>Settings</span>
+      </a>
+      <a href="<?= APP_URL ?>/admin/health.php" class="nav-item <?= $current_page === 'health.php' ? 'active' : '' ?>">
+        <i class="ti ti-heartbeat"></i><span>System Health</span>
       </a>
       <a href="<?= APP_URL ?>/pages/browse.php" class="nav-item" target="_blank">
         <i class="ti ti-eye"></i><span>Browse Items</span>
@@ -125,6 +134,9 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
           </a>
           <ul class="dropdown-menu dropdown-menu-end topbar-dropdown-menu">
             <li><span class="dropdown-item-text text-muted small"><?= e(ucfirst($user['role'])) ?></span></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item" href="<?= APP_URL ?>/pages/profile.php"><i class="ti ti-user me-1"></i>My Profile</a></li>
+            <li><a class="dropdown-item" href="<?= APP_URL ?>/pages/notification_settings.php"><i class="ti ti-bell me-1"></i>Notification Settings</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item" href="<?= APP_URL ?>/auth/logout.php"><i class="ti ti-logout me-1"></i>Sign Out</a></li>
           </ul>

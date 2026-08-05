@@ -36,8 +36,11 @@ require_once __DIR__ . '/../includes/header.php';
     <?= $is_lost ? 'Your lost item report has been submitted successfully!' : 'Your found item report has been published successfully!' ?>
   </h1>
   <p class="success-page__subtitle">
-    <?= $is_lost ? "We'll notify you as soon as a matching item is found." : "We'll notify you when someone claims this item." ?>
+    <?= $is_lost ? "We'll automatically scan for matching items and notify you as soon as a match is found." : "We'll notify you when a potential owner claims this item." ?>
   </p>
+  <div class="d-flex align-items-center justify-content-center gap-2 mb-3 text-muted small">
+    <i class="ti ti-bell-ringing"></i><span>Match checking is running in the background — you'll get an in-app alert and email when something matches.</span>
+  </div>
   <div class="success-page__actions">
     <a href="<?= APP_URL ?>/pages/my_reports.php" class="btn btn-submit--found btn-lg">
       <i class="ti ti-file-text me-1"></i>View My Reports

@@ -12,21 +12,27 @@ if (php_sapi_name() !== 'cli') {
 
 require_once __DIR__ . '/../includes/bootstrap.php';
 
-$pdo = db();
+$pdo  = db();
+// Settings (admin/settings.php) can override the env default.
+$days = (int)get_setting('archive_after_days', ARCHIVE_AFTER_DAYS);
 $stmt = $pdo->prepare("
     UPDATE items
     SET status = 'archived'
     WHERE status = 'open'
+    AND is_hidden = 0
     AND created_at < NOW() - INTERVAL ? DAY
 ");
-$stmt->execute([ARCHIVE_AFTER_DAYS]);
+$stmt->execute([$days]);
 $count = $stmt->rowCount();
+if ($count > 0) {
+    invalidate_stats_cache();
+}
 
 $log_dir  = dirname(__DIR__) . '/storage/logs';
 if (!is_dir($log_dir)) @mkdir($log_dir, 0775, true);
 $log_dir .= '/';
 
-$log_line = "[" . date('Y-m-d H:i:s') . "] Archived $count stale item(s) (older than " . ARCHIVE_AFTER_DAYS . " days).\n";
+$log_line = "[" . date('Y-m-d H:i:s') . "] Archived $count stale item(s) (older than $days days).\n";
 file_put_contents($log_dir . 'archive.log', $log_line, FILE_APPEND);
 
 echo $log_line;

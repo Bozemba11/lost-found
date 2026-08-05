@@ -14,7 +14,7 @@ $recent_items = $pdo->query(
     "SELECT i.id, i.title, i.type, i.image_path, l.name AS loc_name
      FROM items i
      JOIN locations l ON l.id = i.location_id
-     WHERE i.status='open'
+     WHERE i.status='open' AND i.is_hidden = 0
      ORDER BY i.created_at DESC
      LIMIT 6"
 )->fetchAll();
@@ -27,17 +27,17 @@ $hide_page_header = true;
 require_once __DIR__ . '/includes/header.php';
 ?>
 <!-- Hero -->
-<section class="home-hero text-white rounded-4 mb-5 overflow-hidden">
+<section class="home-hero mb-5">
   <div class="px-3 py-5 text-center position-relative" style="padding-top:4rem!important;padding-bottom:4rem!important">
-    <span class="home-hero__eyebrow"><i class="ti ti-map-pin me-1"></i>Ardhi University - Campus Community</span>
+    <span class="home-hero__eyebrow"><i class="ti ti-map-pin me-1"></i>Ardhi University &middot; Campus Community</span>
     <h1 class="display-5 fw-bold mt-3 mb-0">Lost something? <span class="text-success fw-bold">Let's reunite it.</span></h1>
-    <p class="text-white-50 mx-auto mt-3 mb-0" style="max-width:560px">Report lost or found items on campus and help the ARU community bring belongings home.</p>
+    <p class="mx-auto mt-3 mb-0 text-muted" style="max-width:560px">Report lost or found items on campus and help the ARU community bring belongings home.</p>
 
     <form method="GET" action="<?= APP_URL ?>/pages/browse.php" class="mx-auto mt-4" style="max-width:560px">
-      <div class="input-group shadow-lg">
+      <div class="input-group">
         <span class="input-group-text bg-white border-0"><i class="ti ti-search text-muted"></i></span>
         <input type="text" name="q" class="form-control border-0" placeholder="Search for a phone, wallet, laptop, ID card...">
-        <button type="submit" class="btn btn-success fw-semibold">Search</button>
+        <button type="submit" class="btn btn-primary fw-semibold">Search</button>
       </div>
     </form>
 
@@ -52,10 +52,10 @@ require_once __DIR__ . '/includes/header.php';
       ?>
       <?php foreach ($statCards as $sc): ?>
         <div class="col-6 col-md-3">
-          <div class="home-stat">
+          <div class="page-aru-stat">
             <i class="ti <?= $sc['icon'] ?>"></i>
             <p class="fs-3 fw-bold mb-0 mt-1"><?= number_format($sc['value']) ?></p>
-            <span class="text-uppercase small text-white-50"><?= $sc['label'] ?></span>
+            <span class="page-aru-stat__label"><?= $sc['label'] ?></span>
           </div>
         </div>
       <?php endforeach; ?>
@@ -112,7 +112,7 @@ require_once __DIR__ . '/includes/header.php';
         <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= (int)$ri['id'] ?>" class="card card-hover h-100 text-decoration-none text-body overflow-hidden">
           <div class="bg-light d-flex align-items-center justify-content-center overflow-hidden" style="height:120px">
             <?php if (!empty($ri['image_path'])): ?>
-              <img src="<?= APP_URL ?>/uploads/items/<?= e($ri['image_path']) ?>" alt="<?= e($ri['title']) ?>" style="width:100%;height:100%;object-fit:cover">
+              <img src="<?= image_src('items', $ri['image_path'], 'thumb') ?>" alt="<?= e($ri['title']) ?>" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover">
             <?php else: ?>
               <i class="ti <?= $ri['type'] === 'lost' ? 'ti-question-mark text-danger' : 'ti-circle-check text-success' ?> fs-1"></i>
             <?php endif; ?>

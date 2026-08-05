@@ -22,10 +22,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $date        = sanitize($_POST['date_occurred'] ?? '');
         $custody     = in_array($_POST['custody'] ?? '', ['kept_by_me','security_office','department_office']) ? $_POST['custody'] : null;
         $raw_pref   = $_POST['contact_preference'] ?? 'phone';
-        // Map 'whatsapp' to 'phone' (DB ENUM only allows phone/email)
-        $contact_pref = in_array($raw_pref, ['phone','whatsapp']) ? 'phone' : ($raw_pref === 'email' ? 'email' : 'phone');
+        // 'whatsapp' is a real contact option (DB ENUM allows phone/email/whatsapp)
+        $contact_pref = in_array($raw_pref, ['phone', 'email', 'whatsapp'], true) ? $raw_pref : 'phone';
         $contact_val = sanitize($_POST['contact_value'] ?? '');
         $verify      = sanitize($_POST['ownership_verification'] ?? '');
+
+        // Structured verification questions (Weakness 1): the finder records
+        // Q&A pairs that only a true owner could answer. Never shown publicly.
+        $vq = [];
+        foreach (range(0, 2) as $i) {
+            $q = trim(sanitize($_POST['vq_q_' . $i] ?? ''));
+            $a = trim(sanitize($_POST['vq_a_' . $i] ?? ''));
+            if ($q !== '' || $a !== '') {
+                $vq[] = ['q' => $q, 'a' => $a];
+            }
+        }
+        $vq_json = $vq ? json_encode($vq, JSON_UNESCAPED_UNICODE) : null;
+        $high_value = is_high_value_category($cat_id) ? 1 : 0;
 
         if (!$cat_id) $errors['category_id'] = "Select a category.";
         if (!$loc_id) $errors['location_id'] = "Select a location.";
@@ -33,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (strlen($desc) < 10) $errors['description'] = "Description is required (min 10 chars).";
         if (!$date) $errors['date_occurred'] = "Date is required.";
         if (!$custody) $errors['custody'] = "Select where the item is currently.";
-        if (in_array($contact_pref, ['phone','whatsapp']) && !preg_match('/^[\d\s\+\-\(\)]{7,20}$/', $contact_val)) {
+        if (in_array($contact_pref, ['phone', 'whatsapp'], true) && !preg_match('/^[\d\s\+\-\(\)]{7,20}$/', $contact_val)) {
             $errors['contact_value'] = "Please enter a valid phone number.";
         }
         if ($contact_pref === 'email' && !filter_var($contact_val, FILTER_VALIDATE_EMAIL)) {
@@ -50,17 +63,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $uid = $submitter['id'];
                 $pdo->prepare("
-                    INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred,image_path,custody,contact_preference,contact_value,ownership_verification)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                    INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred,image_path,custody,contact_preference,contact_value,ownership_verification,verification_questions,is_high_value)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ")->execute([
                     $uid, 'found',
                     $cat_id, $loc_id, $title, $desc, $date,
                     $img_path, $custody, $contact_pref,
-                    $contact_val ?: null, $verify ?: null
+                    $contact_val ?: null, $verify ?: null,
+                    $vq_json, $high_value
                 ]);
 
                 $item_id = (int)$pdo->lastInsertId();
                 queue_match($item_id);
+                invalidate_stats_cache();
 
                 $_SESSION['report_found_success'] = true;
                 header("Location: " . APP_URL . "/pages/report_found_success.php");
@@ -85,7 +100,7 @@ require_once __DIR__ . '/../includes/header.php';
     <section class="report-hero" style="background-image:url('<?= APP_URL ?>/assets/images/report-found-banner.png')" role="img" aria-label="Report a found item">
       <div>
         <span class="report-hero__eyebrow"><i class="ti ti-hand-stop"></i><?= e(APP_NAME) ?></span>
-        <h1 class="h2 mt-2 mb-0 text-white">Report a Found Item</h1>
+        <h1 class="h2 mt-2 mb-0">Report a Found Item</h1>
       </div>
     </section>
 
@@ -198,7 +213,7 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
 
             <div class="text-end mt-4">
-              <button type="button" onclick="goToStep2()" class="btn btn-success btn-lg">
+              <button type="button" onclick="goToStep2()" class="btn btn-primary btn-lg">
                 Next: Verification & Contact <i class="ti ti-arrow-right ms-1"></i>
               </button>
             </div>
@@ -259,6 +274,26 @@ require_once __DIR__ . '/../includes/header.php';
               <p class="small text-muted mt-2 mb-0"><i class="ti ti-info-circle me-1"></i>This detail is <strong>never shown publicly</strong>. Only administrators see it when reviewing claims to verify ownership.</p>
             </div>
 
+            <!-- Structured Ownership Questions -->
+            <div class="mt-4">
+              <label class="form-label fw-semibold">Ownership Questions <span class="text-muted small fw-normal">(recommended, not public)</span></label>
+              <p class="small text-muted mb-2">Ask 1–3 questions only the real owner can answer. Claimants must answer them without seeing your answers, and reviewers compare them to verify ownership.</p>
+              <?php for ($i = 0; $i < 3; $i++): ?>
+                <div class="border rounded-3 p-3 mb-2 bg-white">
+                  <div class="mb-2">
+                    <label class="form-label small mb-1" for="vq_q_<?= $i ?>">Question <?= $i + 1 ?></label>
+                    <input type="text" name="vq_q_<?= $i ?>" id="vq_q_<?= $i ?>" class="form-control form-control-sm"
+                      placeholder="e.g. What is the lock screen wallpaper?" value="<?= e($old['vq_q_' . $i] ?? '') ?>">
+                  </div>
+                  <div>
+                    <label class="form-label small mb-1" for="vq_a_<?= $i ?>">Your answer (hidden from everyone but reviewers)</label>
+                    <input type="text" name="vq_a_<?= $i ?>" id="vq_a_<?= $i ?>" class="form-control form-control-sm"
+                      placeholder="e.g. Blue mountains" value="<?= e($old['vq_a_' . $i] ?? '') ?>">
+                  </div>
+                </div>
+              <?php endfor; ?>
+            </div>
+
             <!-- Contact Preference -->
             <div class="mt-4">
               <p class="form-label fw-semibold mb-1">Contact Preference</p>
@@ -309,7 +344,7 @@ require_once __DIR__ . '/../includes/header.php';
               <button type="button" onclick="goToStep1()" class="btn btn-outline-secondary fw-bold py-3" style="flex:1">
                 <i class="ti ti-arrow-left me-2"></i>Back
               </button>
-              <button type="submit" class="btn btn-success fw-bold py-3" style="flex:2">
+              <button type="submit" class="btn btn-primary fw-bold py-3" style="flex:2">
                 <i class="ti ti-heart me-1"></i>Submit Found Item Report
               </button>
             </div>

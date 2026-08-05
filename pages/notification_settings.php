@@ -93,31 +93,6 @@ require_once __DIR__ . '/../includes/header.php';
 
           <!-- Events -->
           <h5 class="fw-semibold mt-5 mb-3">What would you like to hear about?</h5>
-          <div class="border rounded-3 p-3 mb-3">
-            <div class="d-flex align-items-center justify-content-between">
-              <div>
-                <p class="fw-medium mb-0">Community Broadcasts</p>
-                <p class="small text-muted mb-0">New Lost &amp; Found reports from campus</p>
-              </div>
-              <div class="form-check form-switch mb-0">
-                <input type="hidden" name="community_broadcasts" value="0">
-                <input class="form-check-input" type="checkbox" name="community_broadcasts" value="1" id="ns_comm" <?= $prefs['community_broadcasts'] ? 'checked' : '' ?>>
-              </div>
-            </div>
-            <p class="small text-warning mb-0 mt-2"><i class="ti ti-info-circle me-1"></i>Recommended: keep this on to help the community.</p>
-          </div>
-          <div class="border rounded-3 p-3 mb-3">
-            <div class="d-flex align-items-center justify-content-between">
-              <div>
-                <p class="fw-medium mb-0">High Priority Items</p>
-                <p class="small text-muted mb-0">Student IDs, Passports, Laptops, Wallets, Phones, Keys</p>
-              </div>
-              <div class="form-check form-switch mb-0">
-                <input type="hidden" name="priority_items" value="0">
-                <input class="form-check-input" type="checkbox" name="priority_items" value="1" id="ns_priority" <?= $prefs['priority_items'] ? 'checked' : '' ?>>
-              </div>
-            </div>
-          </div>
           <div class="border border-success bg-success-subtle rounded-3 p-3 mb-3">
             <div class="d-flex align-items-center justify-content-between">
               <div>
@@ -144,28 +119,10 @@ require_once __DIR__ . '/../includes/header.php';
           </div>
 
 
-          <!-- Frequency -->
-          <h5 class="fw-semibold mt-5 mb-3">Delivery Preferences</h5>
-          <div class="d-flex gap-2 text-center">
-            <button type="button" onclick="setFrequency(this, 'realtime')"
-              class="freq-btn btn col <?= $prefs['frequency'] === 'realtime' ? 'btn-success' : 'btn-outline-secondary' ?> py-3">
-              <i class="ti ti-bolt me-1"></i>Real-time
-            </button>
-            <button type="button" onclick="setFrequency(this, 'daily')"
-              class="freq-btn btn col <?= $prefs['frequency'] === 'daily' ? 'btn-success' : 'btn-outline-secondary' ?> py-3">
-              <i class="ti ti-calendar me-1"></i>Daily Digest
-            </button>
-            <button type="button" onclick="setFrequency(this, 'weekly')"
-              class="freq-btn btn col <?= $prefs['frequency'] === 'weekly' ? 'btn-success' : 'btn-outline-secondary' ?> py-3">
-              <i class="ti ti-calendar-week me-1"></i>Weekly Summary
-            </button>
-          </div>
-          <input type="hidden" name="frequency" id="frequency" value="<?= e($prefs['frequency']) ?>">
-
           <!-- Save -->
           <div class="pt-4 mt-4 border-top">
             <button type="submit"
-              class="btn btn-success w-100 py-3 fw-semibold">
+              class="btn btn-primary w-100 py-3 fw-semibold">
               <i class="ti ti-device-floppy me-1"></i>Save Notification Preferences
             </button>
           </div>
@@ -175,17 +132,5 @@ require_once __DIR__ . '/../includes/header.php';
     </div>
   </div>
 </div>
-
-<script>
-  function setFrequency(btn, value) {
-    document.querySelectorAll('.freq-btn').forEach(function(b) {
-      b.classList.remove('btn-success');
-      b.classList.add('btn-outline-secondary');
-    });
-    btn.classList.remove('btn-outline-secondary');
-    btn.classList.add('btn-success');
-    document.getElementById('frequency').value = value;
-  }
-</script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
 

@@ -55,6 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 )->execute([$fullName, $email, hash_password($password), $studentId ?: null]);
 
                 $uid = (int)db()->lastInsertId();
+                invalidate_stats_cache();
                 // Default notification preferences row.
                 db()->prepare(
                     "INSERT INTO notification_preferences (user_id) VALUES (?)"
@@ -159,7 +160,7 @@ require_once __DIR__ . '/../includes/header.php';
             </div>
           </div>
 
-          <button type="submit" class="btn btn-success w-100 py-3 fw-bold">
+          <button type="submit" class="btn btn-primary w-100 py-3 fw-bold">
             <i class="ti ti-user-plus me-1"></i>Create Account
           </button>
         </form>
