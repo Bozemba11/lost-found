@@ -144,6 +144,7 @@ CREATE TABLE `items` (
   KEY `idx_items_status` (`status`),
   KEY `idx_items_type_status` (`type`,`status`),
   KEY `idx_items_status_created` (`status`,`created_at`),
+  KEY `idx_items_status_type_created` (`status`,`type`,`created_at`),
   FULLTEXT KEY `ft_items_search` (`title`,`description`),
   CONSTRAINT `fk_items_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_items_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`),
@@ -214,6 +215,7 @@ CREATE TABLE `claims` (
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_claims_item_id` (`item_id`),
+  KEY `idx_claims_item_status` (`item_id`,`status`),
   KEY `idx_claims_claimant_id` (`claimant_id`),
   KEY `idx_claims_status` (`status`),
   CONSTRAINT `fk_claims_item` FOREIGN KEY (`item_id`) REFERENCES `items` (`id`) ON DELETE CASCADE,
@@ -270,7 +272,8 @@ CREATE TABLE `password_resets` (
   `expires_at` DATETIME NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_password_resets_token` (`token`),
-  KEY `idx_password_resets_email` (`email`)
+  KEY `idx_password_resets_email` (`email`),
+  KEY `idx_password_resets_expires` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ============================================================

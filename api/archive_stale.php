@@ -28,11 +28,15 @@ if ($count > 0) {
     invalidate_stats_cache();
 }
 
+// Weakness 4 — reject pending claims that sat past their decision deadline.
+$claimDays = (int)get_setting('claim_expiry_days', 14);
+$expired   = expire_stale_claims($claimDays);
+
 $log_dir  = dirname(__DIR__) . '/storage/logs';
 if (!is_dir($log_dir)) @mkdir($log_dir, 0775, true);
 $log_dir .= '/';
 
-$log_line = "[" . date('Y-m-d H:i:s') . "] Archived $count stale item(s) (older than $days days).\n";
+$log_line = "[" . date('Y-m-d H:i:s') . "] Archived $count stale item(s) (older than $days days); expired $expired stale claim(s) (older than $claimDays days).\n";
 file_put_contents($log_dir . 'archive.log', $log_line, FILE_APPEND);
 
 echo $log_line;
