@@ -7,9 +7,12 @@
 //
 // When SMTP is not configured — or the PHPMailer dependency
 // (vendor/) is missing, e.g. a fresh clone where vendor/ is
-// gitignored — the functions no-op (a line is appended to
-// storage/logs/mail.log) so the app keeps working. A missing
-// dependency is never a fatal error.
+// gitignored — the app still keeps working:
+//   • In DEV modes (APP_ENV = local/dev/development) the full
+//     rendered email is saved to storage/dev-mailbox/ and viewed at
+//     /dev/mailbox.php — a MailHog-style mailbox, no SMTP server.
+//   • Otherwise a one-line notice is appended to storage/logs/mail.log.
+// A missing dependency is never a fatal error.
 // ============================================================
 
 declare(strict_types=1);
@@ -41,9 +44,38 @@ function send_email(string $to, string $name, string $subject, string $html): bo
     return send_mail($to, $subject, $html);
 }
 
+/**
+ * Write a rendered mail to the local dev mailbox (storage/dev-mailbox/)
+ * so it can be inspected in a browser at /dev/mailbox.php.
+ */
+function dev_mailbox_store(string $to, string $subject, string $html): void
+{
+    $dir = dirname(__DIR__) . '/storage/dev-mailbox';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    $id = date('Ymd-His') . '-' . bin2hex(random_bytes(4));
+    @file_put_contents(
+        $dir . '/' . $id . '.json',
+        json_encode([
+            'id'         => $id,
+            'created_at' => date(DATE_ATOM),
+            'to'         => $to,
+            'subject'    => $subject,
+            'html'       => $html,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        LOCK_EX
+    );
+}
+
 function send_mail(string $to, string $subject, string $html): bool
 {
     if (!smtp_configured() || !mailer_available()) {
+        // In dev, deliver to the local mailbox instead of dropping the mail.
+        if (is_dev_env()) {
+            dev_mailbox_store($to, $subject, $html);
+            return true;
+        }
         $reason = !smtp_configured() ? 'SMTP not configured' : 'PHPMailer dependency (vendor/) missing';
         @file_put_contents(
             dirname(__DIR__) . '/storage/logs/mail.log',
