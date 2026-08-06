@@ -51,7 +51,7 @@ function env(string $key, $default = null)
 // ── App ────────────────────────────────────────────────────────
 define('APP_ENV', env('APP_ENV', 'production'));
 define('APP_URL', rtrim((string)env('APP_URL', 'http://localhost/lost-found-aru'), '/'));
-define('APP_NAME', env('APP_NAME', 'ARU Reunite'));
+define('APP_NAME', env('APP_NAME', 'ARU Lost & Found'));
 define('APP_TAGLINE', env('APP_TAGLINE', 'Lost & Found at Ardhi University'));
 define('APP_VERSION', env('APP_VERSION', '1.0.0'));
 
@@ -86,6 +86,14 @@ define('SMTP_PASS', env('SMTP_PASS', ''));
 define('SMTP_SECURE', env('SMTP_SECURE', 'tls'));
 define('SMTP_FROM', env('SMTP_FROM', env('SMTP_USER', 'noreply@aru.ac.tz')));
 define('SMTP_FROM_NAME', env('SMTP_FROM_NAME', APP_NAME));
+
+// ── Telegram bot (server-side alerts) ────────────────────────
+// Token can also be stored in the settings table via admin/settings.php;
+// the env value is only a fallback. TELEGRAM_API_BASE lets tests point
+// at a mock server instead of api.telegram.org.
+define('TELEGRAM_BOT_TOKEN', env('TELEGRAM_BOT_TOKEN', ''));
+define('TELEGRAM_WEBHOOK_SECRET', env('TELEGRAM_WEBHOOK_SECRET', ''));
+define('TELEGRAM_API_BASE', env('TELEGRAM_API_BASE', 'https://api.telegram.org'));
 
 // ── Uploads ────────────────────────────────────────────────────
 define('UPLOAD_DIR', dirname(__DIR__) . '/uploads');

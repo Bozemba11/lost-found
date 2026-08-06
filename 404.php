@@ -13,7 +13,7 @@
 // stray URLs). Relative links so it works under any install path.
 // ============================================================
 http_response_code(404);
-$appName = 'ARU Reunite';
+$appName = 'ARU Lost & Found';
 
 // App base URL path derived from the filesystem, so the Home/Browse
 // links work at any request depth and under any install path (root,

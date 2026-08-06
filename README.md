@@ -54,18 +54,30 @@ For Gmail use an **App Password** (not your main password). When SMTP is left bl
 the app still works — in-app notifications are created and emails are logged to
 `storage/logs/mail.log` instead of being sent.
 
-### 5. Upload limits
+### 5. Telegram bot (server-side alerts)
+The app can push claim/match alerts to users' Telegram via a bot. Setup:
+
+1. In Telegram, message **@BotFather** → `/newbot` and copy the token.
+2. Paste it in **Admin → Settings → Telegram Bot** and click *Save Token*.
+3. Click *Register Webhook* (the site must be reachable over HTTPS from Telegram).
+4. Each user then links their account from **Notification Settings → Link Telegram**:
+   they generate a pairing code and send `/start <CODE>` to the bot.
+
+The token can also be set via `.env` (`TELEGRAM_BOT_TOKEN`) as a fallback.
+`TELEGRAM_API_BASE` exists so tests can point at a mock server.
+
+### 6. Upload limits
 Uploads are capped at **5 MB** in three places that must stay in sync:
 `config/app.php` (`MAX_UPLOAD_BYTES`), the root `.htaccess`
 (`upload_max_filesize 5M` / `post_max_size 6M`), and the client-side JS checks.
 If you also set these in `php.ini`, keep them identical.
 
-### 6. Open in browser
+### 7. Open in browser
 ```
 http://localhost/lost-found-aru/
 ```
 
-### 7. Default accounts (seeded)
+### 8. Default accounts (seeded)
 | Role     | Email               | Password      | Lands on          |
 |----------|---------------------|---------------|-------------------|
 | Admin    | `admin@aru.ac.tz`   | `Admin@ARU2025` | `/admin/dashboard.php` |
