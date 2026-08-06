@@ -79,6 +79,7 @@ CREATE TABLE `users` (
   `notify_email` TINYINT(1) NOT NULL DEFAULT 1,
   `notify_whatsapp` TINYINT(1) NOT NULL DEFAULT 0,
   `wa_api_key` VARCHAR(255) DEFAULT NULL,
+  `telegram_chat_id` VARCHAR(64) DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -252,6 +253,7 @@ CREATE TABLE `notification_preferences` (
   `in_app` TINYINT(1) NOT NULL DEFAULT 1,
   `email` TINYINT(1) NOT NULL DEFAULT 1,
   `whatsapp` TINYINT(1) NOT NULL DEFAULT 0,
+  `telegram` TINYINT(1) NOT NULL DEFAULT 0,
   `potential_matches` TINYINT(1) NOT NULL DEFAULT 1,
   `claims_updates` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -323,6 +325,19 @@ CREATE TABLE `settings` (
   `setting_value` TEXT DEFAULT NULL,
   `updated_at`    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE `telegram_pair_codes` (
+  `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`    INT UNSIGNED NOT NULL,
+  `code`       VARCHAR(32) NOT NULL,
+  `expires_at` DATETIME NOT NULL,
+  `used`       TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_tpc_code` (`code`),
+  KEY `idx_tpc_user` (`user_id`),
+  CONSTRAINT `fk_tpc_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ------------------------------------------------------------
