@@ -1,0 +1,18 @@
+parameters:
+    level: 5
+    paths:
+        - config
+        - includes
+        - auth
+        - api
+        - admin
+        - security
+        - pages
+    tmpDir: var/phpstan
+    treatPhpDocTypesAsCertain: false
+    reportUnmatchedIgnoredErrors: false
+    bootstrapFiles:
+        - tests/bootstrap.php
+
+includes:
+    - phpstan-baseline.neon

@@ -140,6 +140,66 @@ $stats = $pdo->query("
 assert_test("FR8: Dashboard stats query returns numeric values",
     isset($stats['lost_open']) && isset($stats['found_open']));
 
+// ── FR9: Ownership confidence scoring (Weakness 1) ──────────
+$conf =
+    claim_confidence(
+        [['q' => 'Wallpaper?', 'a' => 'blue mountains'], ['q' => 'Contents?', 'a' => 'keys wallet']],
+        ['blue mountain', 'wallet and keys']
+    );
+assert_test("FR9a: claim_confidence rewards overlapping answers", $conf > 50);
+
+// ── FR10: conflict-of-interest block (Weakness 5) ───────────
+$pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
+               VALUES (?,?,?,?,?,?,?)")
+    ->execute([$uid2,'found',$cat,$loc,'TEST_ConfItem','conflict test item',date('Y-m-d')]);
+$conf_item = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO claims (item_id,claimant_id,proof_description) VALUES (?,?,?)")
+    ->execute([$conf_item, $uid2, 'TEST_Proof: mine']);
+$conf_claim = (int)$pdo->lastInsertId();
+
+$res = review_claim($conf_claim, 'approve', $uid2, null);
+assert_test("FR10: reviewer who is the claimant is blocked", $res['ok'] === false);
+$conf_status = $pdo->query("SELECT status FROM claims WHERE id=$conf_claim")->fetch();
+$conf_item   = $pdo->query("SELECT status FROM items WHERE id=$conf_item")->fetch();
+assert_test("FR10b: blocked claim stays pending", $conf_status['status'] === 'pending');
+assert_test("FR10c: blocked self-approval leaves item open", $conf_item['status'] === 'open');
+
+// ── FR11: server-side type validation (Weakness 3) ─────────
+$pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
+               VALUES (?,?,?,?,?,?,?)")
+    ->execute([$uid,'lost',$cat,$loc,'TEST_NoClaimLost','lost item that should not be claimed',date('Y-m-d')]);
+$lost_item = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO claims (item_id,claimant_id,proof_description) VALUES (?,?,?)")
+    ->execute([$lost_item, $uid2, 'TEST_Proof: lost item ']);
+$lost_claim = (int)$pdo->lastInsertId();
+$res2 = review_claim($lost_claim, 'approve', $uid2, null);
+assert_test("FR11: claim on a lost item cannot be approved", $res2['ok'] === false);
+
+// ── FR12: Appeal lifecycle (Weakness 4) ─────────────────────
+// Reject a claim, appeal it, and let a third party review it.
+$pdo->prepare("INSERT INTO users (full_name,email,password,role) VALUES (?,?,?,?)")
+    ->execute(['Appeal Reviewer', $TEST_EMAIL_PREFIX . '_3@test.aru.ac.tz', hash_password('Pass@2025'), 'admin']);
+$u_reviewer = (int)$pdo->lastInsertId();
+
+$pdo->prepare("INSERT INTO items (user_id,type,category_id,location_id,title,description,date_occurred)
+               VALUES (?,?,?,?,?,?,?)")
+    ->execute([$uid,'found',$cat,$loc,'TEST_AppealItem','appeal test item',date('Y-m-d')]);
+$appeal_item = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO claims (item_id,claimant_id,proof_description) VALUES (?,?,?)")
+    ->execute([$appeal_item, $uid2, 'TEST_Proof: appeal case']);
+$appeal_claim = (int)$pdo->lastInsertId();
+review_claim($appeal_claim, 'reject', $u_reviewer, 'Proof did not match');
+
+$app = submit_appeal($appeal_claim, $uid2, 'I have the receipt');
+assert_test("FR12a: rejected claim can be appealed", $app['ok'] === true);
+$s1 = $pdo->query("SELECT status FROM claims WHERE id=$appeal_claim")->fetch();
+assert_test("FR12b: claim status becomes appealed", $s1['status'] === 'appealed');
+
+$upheld = review_appeal($appeal_claim, 'uphold', $u_reviewer, null);
+assert_test("FR12c: appeal can be upheld (approved)", $upheld['ok'] === true);
+$apr = $pdo->query("SELECT status, appeal_decision FROM claims WHERE id=$appeal_claim")->fetch();
+assert_test("FR12d: upheld appeal is approved", $apr['status'] === 'approved' && $apr['appeal_decision'] === 'upheld');
+
 // ── Cleanup ──────────────────────────────────────────────────
 cleanup($pdo, $TEST_EMAIL_PREFIX);
 
