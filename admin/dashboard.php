@@ -24,21 +24,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
         header('Location: ' . APP_URL . '/admin/dashboard.php');
         exit;
     }
+
+    // Weakness 4 — appeal decisions from the reviewer.
+    if ($claimId && in_array($action, ['uphold_appeal', 'dismiss_appeal'], true)) {
+        $note = trim(sanitize($_POST['appeal_note'] ?? ''));
+        $result = review_appeal($claimId, $action === 'uphold_appeal' ? 'uphold' : 'dismiss', $admin_id, $note);
+        set_flash($result['ok'] ? 'success' : 'error', $result['message']);
+        header('Location: ' . APP_URL . '/admin/dashboard.php#appeals');
+        exit;
+    }
 }
 
 $stats = get_item_stats();
 
 $pending_claims = $pdo->query(
-    "SELECT cl.*, i.title AS item_title, i.type AS item_type,
+    "SELECT cl.*, i.title AS item_title, i.type AS item_type, i.is_high_value,
+            i.user_id AS finder_id,
             i.ownership_verification AS finder_verification,
+            i.verification_questions AS finder_questions,
             u.full_name AS claimant_name, u.email AS claimant_email, u.student_id,
             DATEDIFF(NOW(), cl.created_at) AS age_days
      FROM claims cl
      JOIN items i ON i.id = cl.item_id
      JOIN users u ON u.id = cl.claimant_id
-     WHERE cl.status='pending'
-     ORDER BY cl.created_at ASC"
+     WHERE cl.status IN ('pending','appealed')
+     ORDER BY FIELD(cl.status,'appealed','pending'), cl.created_at ASC"
 )->fetchAll();
+$pending_claims = array_map(static function (array $row) use ($admin_id): array {
+    $row['is_conflict'] = ((int)$row['claimant_id'] === (int)$admin_id || (int)$row['finder_id'] === (int)$admin_id);
+    $row['q'] = is_array($q = json_decode((string)$row['finder_questions'], true)) ? array_values($q) : [];
+    $row['a'] = is_array($a = json_decode((string)$row['verification_answers'], true)) ? array_values($a) : [];
+    return $row;
+}, $pending_claims);
+$has_appeals = count(array_filter($pending_claims, static fn ($c) => $c['status'] === 'appealed'));
 
 // ── Analytics (Chart.js) ─────────────────────────────────────
 // Claim SLA (days) is editable from admin/settings.php.
@@ -132,17 +150,12 @@ require_once __DIR__ . '/../includes/admin_header.php';
 
 <div class="status-bar">
   <span class="status-dot-live"></span>
-  <span class="status-bar-text">Operations live — <strong><?= (int)$stats['pending_claims'] ?> claim<?= $stats['pending_claims'] == 1 ? '' : 's' ?></strong> awaiting review<?= $oldestAge ? ' &middot; oldest ' . $oldestAge . 'd old' : '' ?><?= $sla_days ? ' &middot; SLA ' . $sla_days . 'd' : '' ?></span>
+  <span class="status-bar-text">Operations live — <strong><?= (int)count($pending_claims) ?> claim<?= count($pending_claims) == 1 ? '' : 's' ?></strong> awaiting review
+    <?= $has_appeals ? ' &middot; <strong>' . (int)$has_appeals . ' appeal(s)</strong>' : '' ?>
+    <?= $oldestAge ? ' &middot; oldest ' . $oldestAge . 'd old' : '' ?><?= $sla_days ? ' &middot; SLA ' . $sla_days . 'd' : '' ?></span>
 </div>
 
-<?php if (!(SMTP_HOST !== '' && SMTP_USER !== '' && SMTP_PASS !== '')): ?>
-<div class="alert alert-warning py-2 mb-3">
-  <i class="ti ti-alert-triangle me-1"></i><strong>Email notifications are disabled.</strong>
-  SMTP is not configured (SMTP_HOST / SMTP_USER / SMTP_PASS in your .env), so the claim, match
-  and password-reset emails are written to <code>storage/logs/mail.log</code> instead of being
-  delivered. In-app notifications are unaffected.
-</div>
-<?php endif; ?>
+
 
 <div class="metric-row">
   <?php
@@ -269,37 +282,66 @@ require_once __DIR__ . '/../includes/admin_header.php';
 
 <div class="panel">
   <div class="panel-header">
-    <span><i class="ti ti-file-check me-1"></i>Pending Claims</span>
+    <span><i class="ti ti-file-check me-1"></i>Claims Awaiting Review<?= $has_appeals ? ' &middot; Appeals First' : '' ?></span>
     <span class="badge-ops badge-ops-pending"><?= count($pending_claims) ?></span>
   </div>
   <div class="panel-body">
     <div class="table-responsive">
       <table class="table ops-table">
 <thead><tr>
-          <th>#</th><th>Item</th><th>Claimant</th><th class="d-none d-lg-table-cell">Reg No.</th><th>Proof</th><th class="d-none d-xl-table-cell">Finder's Clue</th><th>Submitted</th><th class="text-end">Action</th>
+          <th>#</th><th>Item</th><th>Claimant</th><th class="d-none d-lg-table-cell">Reg No.</th><th>Proof</th><th class="d-none d-xl-table-cell">Verification</th><th>Score</th><th class="d-none d-xl-table-cell">Finder</th><th>Submitted</th><th class="text-end">Action</th>
         </tr></thead>
         <tbody>
         <?php foreach ($pending_claims as $cl): ?>
-        <tr>
-          <td><?= (int)$cl['id'] ?></td>
+        <tr class="<?= $cl['status'] === 'appealed' ? 'table-info' : '' ?>">
+          <td>
+            <?= (int)$cl['id'] ?>
+            <?php if ($cl['status'] === 'appealed'): ?><br><span class="badge-ops badge-ops-pending"><i class="ti ti-alert-triangle"></i> appeal</span><?php endif; ?>
+            <?php if ((int)$cl['is_high_value'] === 1): ?><br><span class="badge-ops badge-ops-lost" title="High-value item — requires finder input"><i class="ti ti-diamond"></i> high-value</span><?php endif; ?>
+          </td>
           <td>
             <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= (int)$cl['item_id'] ?>"><?= e($cl['item_title']) ?></a>
             <span class="badge-ops <?= $cl['item_type'] === 'lost' ? 'badge-ops-lost' : 'badge-ops-found' ?> ms-1"><?= e($cl['item_type']) ?></span>
           </td>
           <td><?= e($cl['claimant_name']) ?><br><small class="text-muted"><?= e($cl['claimant_email']) ?></small></td>
           <td class="d-none d-lg-table-cell"><span class="text-muted" style="font-size:0.78rem"><?= e($cl['student_id'] ?? '—') ?></span></td>
-          <td style="max-width:240px">
-            <span class="d-inline-block text-truncate" style="max-width:200px" title="<?= e($cl['proof_description']) ?>"><?= e($cl['proof_description']) ?></span>
+          <td style="max-width:200px">
+            <span class="d-inline-block text-truncate" style="max-width:170px" title="<?= e($cl['proof_description']) ?>"><?= e($cl['proof_description']) ?></span>
             <?php if ($cl['proof_image']): ?>
-              <a href="<?= APP_URL ?>/uploads/claims/<?= e($cl['proof_image']) ?>" target="_blank" class="small ms-1"><i class="ti ti-photo me-1"></i></a>
+              <a href="<?= image_src('claims', $cl['proof_image']) ?>" target="_blank" class="small ms-1"><i class="ti ti-photo me-1"></i></a>
             <?php endif; ?>
           </td>
           <td style="max-width:240px" class="d-none d-xl-table-cell">
-            <?php if (!empty($cl['finder_verification'])): ?>
-              <span class="d-inline-block text-truncate" style="max-width:200px" title="<?= e($cl['finder_verification']) ?>"><i class="ti ti-key me-1"></i><?= e($cl['finder_verification']) ?></span>
-              <small class="d-block text-muted" style="font-size:0.72rem">Compare against the claimant's proof above.</small>
+            <?php if (!empty($cl['q'])): ?>
+              <?php foreach ($cl['q'] as $i => $qa): $aq = trim((string)($qa['q'] ?? '')); if ($aq === '') continue; ?>
+                <div class="small mb-1">
+                  <span class="text-muted">Q: <?= e($aq) ?></span><br>
+                  <span class="fw-semibold">A: <?= e($cl['a'][$i] ?? '—') ?></span>
+                  <span class="text-muted" title="Finder's expected answer"> <i class="ti ti-eye-off"></i><?= e($qa['a'] ?? '') ?></span>
+                </div>
+              <?php endforeach; ?>
+              <div class="small text-muted">Finder's clue: <?= e(mb_strimwidth((string)$cl['finder_verification'], 0, 60, '…')) ?></div>
+            <?php elseif (!empty($cl['finder_verification'])): ?>
+              <span class="d-inline-block text-truncate" style="max-width:170px" title="<?= e($cl['finder_verification']) ?>"><i class="ti ti-key me-1"></i><?= e($cl['finder_verification']) ?></span>
             <?php else: ?>
               <span class="text-muted" style="font-size:0.78rem">—</span>
+            <?php endif; ?>
+          </td>
+          <td>
+            <?php $conf = (int)$cl['confidence_score']; ?>
+            <span class="badge-ops <?= $conf >= 70 ? 'badge-ops-found' : ($conf >= 40 ? 'badge-ops-pending' : 'badge-ops-lost') ?>" title="Structured ownership answer match (0–100)">
+              <?= $conf ?>%
+            </span>
+          </td>
+          <td class="d-none d-xl-table-cell">
+            <?php
+              $op = $cl['finder_opinion'] ?? 'pending';
+              $opBadge = match ($op) { 'confirm' => 'badge-ops-found', 'object' => 'badge-ops-lost', 'no_opinion' => 'badge-ops-pending', default => 'badge-ops-pending' };
+              $opLabel = match ($op) { 'confirm' => 'Confirmed', 'object' => 'Objected', 'no_opinion' => 'No opinion', default => 'No response' };
+            ?>
+            <span class="badge-ops <?= $opBadge ?>"><?= $opLabel ?></span>
+            <?php if (!empty($cl['finder_opinion_note'])): ?>
+              <small class="d-block text-muted" style="font-size:0.72rem" title="<?= e($cl['finder_opinion_note']) ?>"><?= e(mb_strimwidth($cl['finder_opinion_note'], 0, 40, '…')) ?></small>
             <?php endif; ?>
           </td>
           <td>
@@ -311,42 +353,74 @@ require_once __DIR__ . '/../includes/admin_header.php';
           <td><span class="text-muted" style="font-size:0.75rem"><?= fmt_date($cl['created_at']) ?></span></td>
           <td class="text-end text-nowrap">
             <div class="d-inline-flex gap-1">
+              <?php if ($cl['status'] === 'appealed'): ?>
+                <form method="POST" class="d-inline" data-confirm="Uphold this appeal and approve the claim?">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
+                  <button type="submit" name="action" value="uphold_appeal" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> class="btn btn-ops btn-ops-sm btn-ops-review"><i class="ti ti-circle-check me-1"></i>Uphold</button>
+                </form>
+                <button class="btn btn-ops btn-ops-sm btn-ops-reject" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> data-bs-toggle="modal" data-bs-target="#appealDismiss<?= (int)$cl['id'] ?>"><i class="ti ti-circle-x me-1"></i>Dismiss</button>
+                <div class="modal fade" id="appealDismiss<?= (int)$cl['id'] ?>" tabindex="-1" aria-hidden="true">
+                  <div class="modal-dialog"><div class="modal-content">
+                    <form method="POST" novalidate>
+                      <?= csrf_field() ?>
+                      <input type="hidden" name="action" value="dismiss_appeal">
+                      <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
+                      <div class="modal-header">
+                        <h5 class="modal-title">Dismiss Appeal #<?= (int)$cl['id'] ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                      </div>
+                      <div class="modal-body">
+                        <p class="small text-muted">The rejection stands. Reason the claimant gave:</p>
+                        <p class="small"><?= e($cl['appeal_reason'] ?? '—') ?></p>
+                        <label class="form-label small">Note (shown to the claimant)</label>
+                        <textarea name="appeal_note" rows="2" class="form-control form-control-sm admin-form-control" placeholder="e.g. Proof still does not match the recorded details"></textarea>
+                      </div>
+                      <div class="modal-footer">
+                        <button type="button" class="btn btn-ops btn-ops-sm" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-ops btn-ops-sm btn-ops-reject">Dismiss Appeal</button>
+                      </div>
+                    </form>
+                  </div></div>
+                </div>
+              <?php else: ?>
               <form method="POST" class="d-inline" data-confirm="Approve this claim and mark the item as claimed?">
                 <?= csrf_field() ?>
                 <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
-                <button type="submit" name="action" value="approve" class="btn btn-ops btn-ops-sm btn-ops-review"><i class="ti ti-circle-check me-1"></i>Approve</button>
+                <button type="submit" name="action" value="approve" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> class="btn btn-ops btn-ops-sm btn-ops-review"><i class="ti ti-circle-check me-1"></i>Approve</button>
               </form>
-              <button class="btn btn-ops btn-ops-sm btn-ops-reject" data-bs-toggle="modal" data-bs-target="#rejectModal<?= (int)$cl['id'] ?>"><i class="ti ti-circle-x me-1"></i>Reject</button>
-            </div>
+              <button class="btn btn-ops btn-ops-sm btn-ops-reject" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> data-bs-toggle="modal" data-bs-target="#rejectModal<?= (int)$cl['id'] ?>"><i class="ti ti-circle-x me-1"></i>Reject</button>
 
-            <div class="modal fade" id="rejectModal<?= (int)$cl['id'] ?>" tabindex="-1" aria-hidden="true">
-              <div class="modal-dialog">
-                <div class="modal-content">
-                  <form method="POST" novalidate>
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="reject">
-                    <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
-                    <div class="modal-header">
-                      <h5 class="modal-title">Reject Claim #<?= (int)$cl['id'] ?></h5>
-                      <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                    </div>
-                    <div class="modal-body">
-                      <label class="form-label small">Reason (shown to the claimant)</label>
-                      <textarea name="reject_reason" rows="3" class="form-control form-control-sm admin-form-control" placeholder="e.g. Proof did not match the item details"></textarea>
-                    </div>
-                    <div class="modal-footer">
-                      <button type="button" class="btn btn-ops btn-ops-sm" data-bs-dismiss="modal">Cancel</button>
-                      <button type="submit" class="btn btn-ops btn-ops-sm btn-ops-reject">Reject Claim</button>
-                    </div>
-                  </form>
+              <div class="modal fade" id="rejectModal<?= (int)$cl['id'] ?>" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog">
+                  <div class="modal-content">
+                    <form method="POST" novalidate>
+                      <?= csrf_field() ?>
+                      <input type="hidden" name="action" value="reject">
+                      <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
+                      <div class="modal-header">
+                        <h5 class="modal-title">Reject Claim #<?= (int)$cl['id'] ?></h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                      </div>
+                      <div class="modal-body">
+                        <label class="form-label small">Reason (shown to the claimant)</label>
+                        <textarea name="reject_reason" rows="3" class="form-control form-control-sm admin-form-control" placeholder="e.g. Proof did not match the item details"></textarea>
+                      </div>
+                      <div class="modal-footer">
+                        <button type="button" class="btn btn-ops btn-ops-sm" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-ops btn-ops-sm btn-ops-reject">Reject Claim</button>
+                      </div>
+                    </form>
+                  </div>
                 </div>
               </div>
+              <?php endif; ?>
             </div>
           </td>
         </tr>
         <?php endforeach; ?>
         <?php if (empty($pending_claims)): ?>
-          <tr><td colspan="9" class="text-center text-muted py-4 ops-empty"><i class="ti ti-circle-check"></i><p>No pending claims. 🎉</p></td></tr>
+          <tr><td colspan="10" class="text-center text-muted py-4 ops-empty"><i class="ti ti-circle-check"></i><p>No pending claims. 🎉</p></td></tr>
         <?php endif; ?>
         </tbody>
       </table>

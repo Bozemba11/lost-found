@@ -6,6 +6,10 @@
 // table sizes, pending migrations, storage writability, and the
 // state of the background services (match worker, archive job,
 // SMTP/WhatsApp channels).
+//
+// Each check has a state: 'ok' (nominal), 'warn' (optional
+// service not configured / needs attention) or 'err' (something
+// is actually broken). The banner summarizes the worst state.
 // ============================================================
 require_once __DIR__ . '/../includes/bootstrap.php';
 
@@ -17,14 +21,14 @@ $checks = [];
 
 // Database
 try {
-    $db_version  = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
-    $checks['Database connection'] = ['ok' => true, 'detail' => 'MySQL ' . $db_version];
+    $db_version = (string)$pdo->query('SELECT VERSION()')->fetchColumn();
+    $checks['Database connection'] = ['state' => 'ok', 'detail' => 'MySQL ' . $db_version];
 } catch (\PDOException $e) {
-    $checks['Database connection'] = ['ok' => false, 'detail' => $e->getMessage()];
+    $checks['Database connection'] = ['state' => 'err', 'detail' => $e->getMessage()];
 }
 
 // PHP
-$checks['PHP runtime'] = ['ok' => true, 'detail' => 'PHP ' . PHP_VERSION . ' (' . PHP_SAPI . ')'];
+$checks['PHP runtime'] = ['state' => 'ok', 'detail' => 'PHP ' . PHP_VERSION . ' (' . PHP_SAPI . ')'];
 
 // Migrations
 $migDir = dirname(__DIR__) . '/database/migrations';
@@ -42,7 +46,7 @@ try {
 }
 $pendingMigrations = array_values(array_diff($files, $applied));
 $checks['Migrations'] = [
-    'ok'     => empty($pendingMigrations),
+    'state'  => empty($pendingMigrations) ? 'ok' : 'warn',
     'detail' => count($applied) . ' applied, ' . count($pendingMigrations) . ' pending',
 ];
 
@@ -52,35 +56,57 @@ $storage = [
     'Uploads (claims)' => UPLOAD_CLAIMS,
     'Logs'             => dirname(__DIR__) . '/storage/logs',
 ];
-$storageOk = true;
 foreach ($storage as $name => $dir) {
     $ok = is_dir($dir) && is_writable($dir);
-    if (!$ok) $storageOk = false;
-    $checks["Storage — $name"] = ['ok' => $ok, 'detail' => $ok ? 'writable' : 'missing or not writable'];
+    $checks["Storage — $name"] = ['state' => $ok ? 'ok' : 'err', 'detail' => $ok ? 'writable' : 'missing or not writable'];
 }
 if (function_exists('disk_free_space')) {
     $free = disk_free_space(dirname(__DIR__) ?: '.');
-    $checks['Disk space'] = ['ok' => $free !== false && $free > 50 * 1048576, 'detail' => $free !== false ? round($free / 1048576) . ' MB free' : 'unknown'];
+    if ($free === false) {
+        $checks['Disk space'] = ['state' => 'warn', 'detail' => 'unavailable'];
+    } else {
+        $freeMB = (int)round($free / 1048576);
+        $checks['Disk space'] = ['state' => $freeMB > 100 ? 'ok' : 'warn', 'detail' => $freeMB . ' MB free'];
+    }
 }
 
-// Services
+// Services (optional channels are warnings, not failures)
 $smtpOk = SMTP_HOST !== '' && SMTP_USER !== '' && SMTP_PASS !== '';
-$checks['Email (SMTP)'] = ['ok' => $smtpOk, 'detail' => $smtpOk ? (SMTP_HOST . ':' . SMTP_PORT) : 'not configured — mails fall back to storage/logs/mail.log'];
+$checks['Email (SMTP)'] = [
+    'state'  => $smtpOk ? 'ok' : 'warn',
+    'detail' => $smtpOk ? (SMTP_HOST . ':' . SMTP_PORT) : 'not configured — mails fall back to storage/logs/mail.log',
+];
 
 $waUsers = (int)$pdo->query('SELECT COUNT(*) FROM users WHERE notify_whatsapp=1 AND wa_api_key IS NOT NULL AND wa_api_key<>""')->fetchColumn();
-$checks['WhatsApp'] = ['ok' => $waUsers > 0, 'detail' => $waUsers . ' user(s) with a configured API key'];
+$checks['WhatsApp'] = ['state' => $waUsers > 0 ? 'ok' : 'warn', 'detail' => $waUsers . ' user(s) with a configured API key'];
+
+// Telegram bot channel
+require_once __DIR__ . '/../includes/telegram.php';
+$tgToken   = tg_bot_token();
+$tgLinked  = (int)$pdo->query('SELECT COUNT(*) FROM users WHERE telegram_chat_id IS NOT NULL AND telegram_chat_id<>""')->fetchColumn();
+if ($tgToken === '') {
+    $checks['Telegram bot'] = ['state' => 'warn', 'detail' => 'no bot token configured — set one in Settings'];
+} elseif ($tgLinked === 0) {
+    $checks['Telegram bot'] = ['state' => 'warn', 'detail' => 'token set, but no users have linked their Telegram yet'];
+} else {
+    $checks['Telegram bot'] = ['state' => 'ok', 'detail' => $tgLinked . ' linked user(s)'];
+}
 
 $queueBacklog = (int)$pdo->query('SELECT COUNT(*) FROM match_queue WHERE processed_at IS NULL')->fetchColumn();
-$checks['Match queue'] = ['ok' => true, 'detail' => $queueBacklog . ' job(s) queued'];
+$checks['Match queue'] = ['state' => 'ok', 'detail' => $queueBacklog . ' job(s) queued'];
 
 $pendingClaims = (int)$pdo->query("SELECT COUNT(*) FROM claims WHERE status='pending'")->fetchColumn();
-$checks['Pending claims'] = ['ok' => true, 'detail' => $pendingClaims . ' awaiting review'];
+$checks['Pending claims'] = ['state' => 'ok', 'detail' => $pendingClaims . ' awaiting review'];
 
 $logDir = dirname(__DIR__) . '/storage/logs';
-$workerLast = $logDir . '/matches.log';
-$archiveLast = $logDir . '/archive.log';
-$checks['Match worker (last run)'] = ['ok' => true, 'detail' => is_file($workerLast) ? date('Y-m-d H:i', (int)filemtime($workerLast)) : 'never run'];
-$checks['Archive job (last run)']  = ['ok' => true, 'detail' => is_file($archiveLast) ? date('Y-m-d H:i', (int)filemtime($archiveLast)) : 'never run'];
+$checks['Match worker (last run)'] = [
+    'state'  => is_file($logDir . '/matches.log') ? 'ok' : 'warn',
+    'detail' => is_file($logDir . '/matches.log') ? date('Y-m-d H:i', (int)filemtime($logDir . '/matches.log')) : 'never run — schedule the cron job',
+];
+$checks['Archive job (last run)'] = [
+    'state'  => is_file($logDir . '/archive.log') ? 'ok' : 'warn',
+    'detail' => is_file($logDir . '/archive.log') ? date('Y-m-d H:i', (int)filemtime($logDir . '/archive.log')) : 'never run — schedule the cron job',
+];
 
 // Tables
 $tables = $pdo->query(
@@ -90,7 +116,8 @@ $tables = $pdo->query(
      ORDER BY TABLE_NAME"
 )->fetchAll();
 
-$overall = !empty(array_filter(array_column($checks, 'ok'), static fn($ok) => !$ok));
+$errCount  = count(array_filter($checks, static fn($c) => $c['state'] === 'err'));
+$warnCount = count(array_filter($checks, static fn($c) => $c['state'] === 'warn'));
 
 $page_title    = 'System Health';
 $page_subtitle = 'Diagnostics overview — everything is checked read-only.';
@@ -108,19 +135,28 @@ require_once __DIR__ . '/../includes/admin_header.php';
   </div>
 </div>
 
-<div class="alert <?= $overall ? 'alert-warning' : 'alert-success' ?> py-2 mb-3">
-  <i class="ti <?= $overall ? 'ti-alert-triangle' : 'ti-circle-check' ?> me-1"></i>
-  <strong><?= $overall ? 'Attention needed' : 'All systems nominal' ?></strong> —
-  <?= count($checks) ?> checks run at <?= date('H:i:s') ?>.
+<?php
+    if ($errCount) {
+        $banner = ['alert-danger', 'ti-alert-triangle', 'Attention needed'];
+    } elseif ($warnCount) {
+        $banner = ['alert-warning', 'ti-alert', 'Warnings present'];
+    } else {
+        $banner = ['alert-success', 'ti-circle-check', 'All systems nominal'];
+    }
+?>
+<div class="alert <?= $banner[0] ?> py-2 mb-3">
+  <i class="ti <?= $banner[1] ?> me-1"></i>
+  <strong><?= $banner[2] ?></strong> —
+  <?= count($checks) ?> checks run at <?= date('H:i:s') ?> (<?= $errCount ?> error<?= $errCount === 1 ? '' : 's' ?>, <?= $warnCount ?> warning<?= $warnCount === 1 ? '' : 's' ?>).
 </div>
 
 <div class="row g-3 mb-4">
   <?php foreach ($checks as $name => $c): ?>
   <div class="col-md-6 col-lg-4">
-    <div class="metric-card <?= $c['ok'] ? 'metric-card--tone-found' : 'metric-card--tone-lost' ?>">
+    <div class="metric-card <?= match ($c['state']) { 'ok' => 'metric-card--tone-found', 'warn' => 'metric-card--tone-custody', default => 'metric-card--tone-lost' } ?>">
       <div class="metric-header">
         <span class="metric-label"><?= e($name) ?></span>
-        <span class="metric-icon"><i class="ti <?= $c['ok'] ? 'ti-circle-check' : 'ti-alert-triangle' ?>"></i></span>
+        <span class="metric-icon"><i class="ti <?= $c['state'] === 'ok' ? 'ti-circle-check' : ($c['state'] === 'warn' ? 'ti-alert' : 'ti-alert-triangle') ?>"></i></span>
       </div>
       <div class="metric-desc" style="margin-top:2px;font-size:0.85rem;color:var(--feed-item-color)"><?= e($c['detail']) ?></div>
     </div>

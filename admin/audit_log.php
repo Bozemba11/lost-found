@@ -8,7 +8,8 @@ require_role('admin');
 $pdo = db();
 
 $action = sanitize($_GET['action'] ?? '');
-$actions = ['create', 'update', 'delete', 'approve', 'reject', 'note', 'return', 'login'];
+$actions = ['create', 'update', 'delete', 'approve', 'reject', 'note', 'return', 'login',
+            'appeal', 'appeal_dismiss', 'finder_opinion', 'blocked_conflict', 'blocked_objection', 'custody'];
 
 $where  = '';
 $params = [];
@@ -66,7 +67,7 @@ require_once __DIR__ . '/../includes/admin_header.php';
           <td><span class="text-muted" style="font-size:0.78rem"><?= fmt_date($en['created_at']) ?></span></td>
           <td><?= $en['actor_name'] ? e($en['actor_name']) : '<span class="text-muted">system</span>' ?></td>
           <td>
-            <span class="badge-ops <?= in_array($en['action'], ['delete', 'reject'], true) ? 'badge-ops-lost' : (in_array($en['action'], ['create', 'approve'], true) ? 'badge-ops-found' : 'badge-ops-open') ?>">
+            <span class="badge-ops <?= in_array($en['action'], ['delete', 'reject', 'dismiss_appeal', 'blocked_conflict', 'blocked_objection'], true) ? 'badge-ops-lost' : (in_array($en['action'], ['create', 'approve', 'finder_opinion'], true) ? 'badge-ops-found' : 'badge-ops-open') ?>">
               <?= e($en['action']) ?>
             </span>
           </td>

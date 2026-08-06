@@ -92,7 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && verify_csrf()) {
 $awaiting = $pdo->query(
     "     SELECT i.id, i.title, i.type, i.status,
             u.full_name AS finder_name, u.email AS finder_email,
-            cl.claimant_id, clu.full_name AS claimant_name, cl.reference_code
+            cl.claimant_id, clu.full_name AS claimant_name, cl.reference_code, cl.id AS claim_id
      FROM items i
      JOIN users u ON u.id = i.user_id
      LEFT JOIN claims cl ON cl.item_id = i.id AND cl.status='approved'
@@ -138,6 +138,11 @@ require_once __DIR__ . '/../includes/admin_header.php';
           <td><?= $it['claimant_name'] ? e($it['claimant_name']) : '<span class="text-muted">—</span>' ?></td>
           <td><span class="text-muted" style="font-size:0.78rem"><?= e($it['reference_code'] ?? '—') ?></span></td>
           <td class="text-end">
+            <?php if (!empty($it['claim_id']) && !empty($it['reference_code'])): ?>
+              <a href="<?= APP_URL ?>/pages/claim_receipt.php?id=<?= (int)$it['claim_id'] ?>" class="btn btn-ops btn-ops-sm" title="View receipt (PDF)">
+                <i class="ti ti-file-download me-1"></i>Receipt
+              </a>
+            <?php endif; ?>
             <button class="btn btn-ops btn-ops-sm btn-ops-resolve" data-bs-toggle="modal" data-bs-target="#returnModal<?= (int)$it['id'] ?>">
               <i class="ti ti-check me-1"></i>Mark Returned
             </button>
@@ -210,7 +215,7 @@ require_once __DIR__ . '/../includes/admin_header.php';
           <td><?= e($rr['returned_note'] ?? '—') ?></td>
           <td>
             <?php if ($rr['returned_image_path']): ?>
-              <a href="<?= APP_URL ?>/uploads/items/<?= e($rr['returned_image_path']) ?>" target="_blank" class="small"><i class="ti ti-photo me-1"></i>view</a>
+              <a href="<?= image_src('items', $rr['returned_image_path']) ?>" target="_blank" class="small"><i class="ti ti-photo me-1"></i>view</a>
             <?php else: ?>—<?php endif; ?>
           </td>
         </tr>

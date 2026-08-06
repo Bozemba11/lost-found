@@ -31,12 +31,22 @@ $q    = sanitize($_GET['q'] ?? '');
 $where = $q ? "WHERE full_name LIKE ? OR email LIKE ?" : "";
 $params = $q ? ["%$q%", "%$q%"] : [];
 
-$stmt = $pdo->prepare("SELECT * FROM users $where ORDER BY created_at DESC");
+// Paginated fetch — bounded queries so the page survives thousands of users.
+$page_num = max(1, (int)($_GET['page'] ?? 1));
+$per_page = 25;
+
+$cnt = $pdo->prepare("SELECT COUNT(*) FROM users $where");
+$cnt->execute($params);
+$total = (int)$cnt->fetchColumn();
+
+$pg = paginate($total, $page_num, $per_page);
+
+$stmt = $pdo->prepare("SELECT * FROM users $where ORDER BY created_at DESC LIMIT {$pg['per_page']} OFFSET {$pg['offset']}");
 $stmt->execute($params);
 $users = $stmt->fetchAll();
 
 $page_title    = 'Users';
-$page_subtitle = count($users) . ' registered users — manage roles and account status.';
+$page_subtitle = $total . ' registered users — manage roles and account status.';
 require_once __DIR__ . '/../includes/admin_header.php';
 ?>
 
@@ -109,5 +119,25 @@ require_once __DIR__ . '/../includes/admin_header.php';
     </div>
   </div>
 </div>
+
+<?php if ($pg['total_pages'] > 1): ?>
+<?php $qs = http_build_query(array_filter(['q' => $q], static fn($v) => $v !== '' && $v !== null)); ?>
+<nav class="d-flex justify-content-between align-items-center mt-2 mb-3">
+  <span class="text-muted" style="font-size:0.8rem">Page <?= $pg['page'] ?> of <?= $pg['total_pages'] ?></span>
+  <ul class="pagination pagination-sm mb-0">
+    <li class="page-item <?= $pg['page'] <= 1 ? 'disabled' : '' ?>">
+      <a class="page-link" href="?<?= $qs ?>&page=<?= max(1, $pg['page'] - 1) ?>"><i class="ti ti-chevron-left"></i></a>
+    </li>
+    <?php for ($p = max(1, $pg['page'] - 2); $p <= min($pg['total_pages'], $pg['page'] + 2); $p++): ?>
+      <li class="page-item <?= $p === $pg['page'] ? 'active' : '' ?>">
+        <a class="page-link" href="?<?= $qs ?>&page=<?= $p ?>"><?= $p ?></a>
+      </li>
+    <?php endfor; ?>
+    <li class="page-item <?= $pg['page'] >= $pg['total_pages'] ? 'disabled' : '' ?>">
+      <a class="page-link" href="?<?= $qs ?>&page=<?= min($pg['total_pages'], $pg['page'] + 1) ?>"><i class="ti ti-chevron-right"></i></a>
+    </li>
+  </ul>
+</nav>
+<?php endif; ?>
 
 <?php require_once __DIR__ . '/../includes/admin_footer.php'; ?>

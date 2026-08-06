@@ -134,7 +134,7 @@ $found_items = $pdo->query(
 $custody_items = $pdo->query(
     "SELECT i.id, i.title, i.date_occurred, c.name AS cat_name, l.name AS loc_name,
             u.full_name AS reporter,
-            clu.full_name AS claimant_name, cl.reference_code
+            clu.full_name AS claimant_name, cl.reference_code, cl.id AS claim_id
      FROM items i
      JOIN categories c ON c.id=i.category_id
      JOIN locations  l ON l.id=i.location_id
@@ -146,15 +146,23 @@ $custody_items = $pdo->query(
 )->fetchAll();
 
 $pending_claims = $pdo->query(
-    "SELECT cl.*, i.title AS item_title, i.type AS item_type,
+    "SELECT cl.*, i.title AS item_title, i.type AS item_type, i.is_high_value,
+            i.user_id AS finder_id,
             i.ownership_verification AS finder_verification,
+            i.verification_questions AS finder_questions,
             u.full_name AS claimant_name, u.email AS claimant_email, u.student_id
      FROM claims cl
      JOIN items i ON i.id = cl.item_id
      JOIN users u ON u.id = cl.claimant_id
-     WHERE cl.status = 'pending'
-     ORDER BY cl.created_at ASC"
+     WHERE cl.status IN ('pending','appealed')
+     ORDER BY FIELD(cl.status,'appealed','pending'), cl.created_at ASC"
 )->fetchAll();
+$pending_claims = array_map(static function (array $row) use ($sec_id): array {
+    $row['is_conflict'] = ((int)$row['claimant_id'] === (int)$sec_id || (int)$row['finder_id'] === (int)$sec_id);
+    $row['q'] = is_array($q = json_decode((string)$row['finder_questions'], true)) ? array_values($q) : [];
+    $row['a'] = is_array($a = json_decode((string)$row['verification_answers'], true)) ? array_values($a) : [];
+    return $row;
+}, $pending_claims);
 
 $page_title = 'Security Dashboard';
 require_once __DIR__ . '/../includes/header.php';
@@ -249,6 +257,11 @@ require_once __DIR__ . '/../includes/header.php';
         </td>
         <td class="d-none d-md-table-cell"><?= fmt_date($item['date_occurred']) ?></td>
         <td>
+          <?php if (!empty($item['claim_id']) && !empty($item['reference_code'])): ?>
+            <a href="<?= APP_URL ?>/pages/claim_receipt.php?id=<?= (int)$item['claim_id'] ?>" class="btn btn-sm btn-outline-primary" title="View receipt (PDF)">
+              <i class="ti ti-file-download me-1"></i>Receipt
+            </a>
+          <?php endif; ?>
           <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#resolveModal<?= (int)$item['id'] ?>">
             <i class="ti ti-circle-check me-1"></i>Mark Returned
           </button>
@@ -305,30 +318,52 @@ require_once __DIR__ . '/../includes/header.php';
     <span class="badge bg-danger ms-1"><?= count($pending_claims) ?></span>
   </div>
   <div class="card-body p-3">
-    <p class="small text-muted mb-3">Compare each claimant's proof against the finder's ownership clue, then approve or reject. Approving marks the item as claimed and notifies both parties — administrators can still override via the admin panel.</p>
+    <p class="small text-muted mb-3">Compare each claimant's proof and structured answers against the finder's ownership clue, then approve or reject. High-value items require the finder to have weighed in first. Approving marks the item as claimed and notifies both parties.</p>
     <div class="table-responsive">
       <table class="table table-hover mb-0">
         <thead class="table-light"><tr>
-          <th>Item</th><th class="d-none d-md-table-cell">Claimant</th><th class="d-none d-lg-table-cell">Reg No.</th><th class="d-none d-xl-table-cell">Proof</th><th class="d-none d-xl-table-cell">Finder's Clue</th><th class="d-none d-md-table-cell">Submitted</th><th class="text-end">Action</th>
+          <th>Item</th><th class="d-none d-md-table-cell">Claimant</th><th class="d-none d-lg-table-cell">Reg No.</th><th class="d-none d-xl-table-cell">Proof / Answers</th><th class="d-none d-xl-table-cell">Finder</th><th>Score</th><th class="d-none d-md-table-cell">Submitted</th><th class="text-end">Action</th>
         </tr></thead>
         <tbody>
         <?php foreach ($pending_claims as $cl): ?>
-        <tr>
-          <td><a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= $cl['item_id'] ?>"><?= e($cl['item_title']) ?></a></td>
+        <tr class="<?= $cl['status'] === 'appealed' ? 'table-info' : '' ?>">
+          <td>
+            <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= $cl['item_id'] ?>"><?= e($cl['item_title']) ?></a>
+            <?php if ((int)$cl['is_high_value'] === 1): ?><span class="badge bg-danger ms-1" title="High-value item">high-value</span><?php endif; ?>
+            <?php if ($cl['status'] === 'appealed'): ?><span class="badge bg-info ms-1">appeal</span><?php endif; ?>
+          </td>
           <td class="d-none d-md-table-cell"><?= e($cl['claimant_name']) ?><br><small class="text-muted"><?= e($cl['claimant_email']) ?></small></td>
           <td class="d-none d-lg-table-cell"><?= e($cl['student_id'] ?? '—') ?></td>
-          <td style="max-width:240px" class="d-none d-xl-table-cell">
+          <td style="max-width:260px" class="d-none d-xl-table-cell">
             <span class="d-inline-block text-truncate" style="max-width:200px" title="<?= e($cl['proof_description']) ?>"><?= e($cl['proof_description']) ?></span>
             <?php if ($cl['proof_image']): ?>
-              <a href="<?= APP_URL ?>/uploads/claims/<?= e($cl['proof_image']) ?>" target="_blank" class="small ms-1"><i class="ti ti-photo me-1"></i></a>
+              <a href="<?= image_src('claims', $cl['proof_image']) ?>" target="_blank" class="small ms-1"><i class="ti ti-photo me-1"></i></a>
+            <?php endif; ?>
+            <?php if (!empty($cl['q'])): foreach ($cl['q'] as $i => $qa): $aq = trim((string)($qa['q'] ?? '')); if ($aq === '') continue; ?>
+              <div class="small mt-1">
+                <span class="text-muted">Q: <?= e($aq) ?></span><br>
+                <span class="fw-semibold">A: <?= e($cl['a'][$i] ?? '—') ?></span>
+                <span class="text-muted" title="Finder's expected answer"><i class="ti ti-eye-off"></i><?= e($qa['a'] ?? '') ?></span>
+              </div>
+            <?php endforeach; endif; ?>
+          </td>
+          <td style="max-width:200px" class="d-none d-xl-table-cell">
+            <?php
+              $op = $cl['finder_opinion'] ?? 'pending';
+              $opBadge = match ($op) { 'confirm' => 'success', 'object' => 'danger', default => 'secondary' };
+              $opLabel = match ($op) { 'confirm' => 'Confirmed', 'object' => 'Objected', 'no_opinion' => 'No opinion', default => 'No response' };
+            ?>
+            <span class="badge bg-<?= $opBadge ?>"><?= $opLabel ?></span>
+            <?php if (!empty($cl['finder_opinion_note'])): ?>
+              <small class="d-block text-muted" title="<?= e($cl['finder_opinion_note']) ?>"><?= e(mb_strimwidth($cl['finder_opinion_note'], 0, 40, '…')) ?></small>
+            <?php endif; ?>
+            <?php if (!empty($cl['finder_verification'])): ?>
+              <div class="small text-muted mt-1" title="<?= e($cl['finder_verification']) ?>"><i class="ti ti-key me-1"></i><?= e(mb_strimwidth($cl['finder_verification'], 0, 40, '…')) ?></div>
             <?php endif; ?>
           </td>
-          <td style="max-width:240px" class="d-none d-xl-table-cell">
-            <?php if (!empty($cl['finder_verification'])): ?>
-              <span class="d-inline-block text-truncate" style="max-width:200px" title="<?= e($cl['finder_verification']) ?>"><i class="ti ti-key me-1"></i><?= e($cl['finder_verification']) ?></span>
-            <?php else: ?>
-              <span class="text-muted" style="font-size:0.78rem">—</span>
-            <?php endif; ?>
+          <td>
+            <?php $conf = (int)$cl['confidence_score']; ?>
+            <span class="badge bg-<?= $conf >= 70 ? 'success' : ($conf >= 40 ? 'warning' : 'danger') ?>"><?= $conf ?>%</span>
           </td>
           <td class="d-none d-md-table-cell"><?= fmt_date($cl['created_at']) ?></td>
           <td class="text-end text-nowrap">
@@ -336,9 +371,9 @@ require_once __DIR__ . '/../includes/header.php';
               <form method="POST" class="d-inline" data-confirm="Approve this claim and mark the item as claimed?">
                 <?= csrf_field() ?>
                 <input type="hidden" name="claim_id" value="<?= (int)$cl['id'] ?>">
-                <button type="submit" name="action" value="approve" class="btn btn-sm btn-success"><i class="ti ti-circle-check me-1"></i>Approve</button>
+                <button type="submit" name="action" value="approve" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> class="btn btn-sm btn-success"><i class="ti ti-circle-check me-1"></i>Approve</button>
               </form>
-              <button class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#secRejectModal<?= (int)$cl['id'] ?>"><i class="ti ti-circle-x me-1"></i>Reject</button>
+              <button class="btn btn-sm btn-outline-danger" <?= $cl['is_conflict'] ? 'disabled title="You are a party to this claim — another reviewer must decide."' : '' ?> data-bs-toggle="modal" data-bs-target="#secRejectModal<?= (int)$cl['id'] ?>"><i class="ti ti-circle-x me-1"></i>Reject</button>
             </div>
 
             <div class="modal fade" id="secRejectModal<?= (int)$cl['id'] ?>" tabindex="-1" aria-hidden="true">
@@ -368,7 +403,7 @@ require_once __DIR__ . '/../includes/header.php';
         </tr>
         <?php endforeach; ?>
         <?php if (empty($pending_claims)): ?>
-          <tr><td colspan="7" class="text-center text-muted py-4">No pending claims.</td></tr>
+          <tr><td colspan="8" class="text-center text-muted py-4">No pending claims.</td></tr>
         <?php endif; ?>
         </tbody>
       </table>
