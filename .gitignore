@@ -3,6 +3,10 @@
 /storage/
 /uploads/
 
+# Static analysis / test caches (regenerated locally)
+/var/
+/.phpunit.cache/
+
 # Local environment secrets
 .env
 
@@ -18,3 +22,5 @@ nul
 query
 
 .aider*
+/package.json
+/package-lock.json
