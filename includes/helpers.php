@@ -95,6 +95,141 @@ function items_fulltext_available(): bool
     return $avail;
 }
 
+// ── Search & autocomplete ────────────────────────────────────
+/**
+ * Split a search query into normalized, de-duplicated keyword tokens.
+ * Punctuation is removed; only tokens of at least $minLen characters are
+ * kept (matches the FULLTEXT innodb_ft_min_token_size of 3).
+ */
+function search_tokens(string $q, int $minLen = 3): array
+{
+    $q = mb_strtolower(trim((string)$q));
+    $q = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $q) ?? $q;
+    $words = preg_split('/\s+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $seen  = [];
+    $tokens = [];
+    foreach ($words as $w) {
+        if (mb_strlen($w) >= $minLen && !isset($seen[$w])) {
+            $seen[$w] = true;
+            $tokens[] = $w;
+        }
+    }
+    return $tokens;
+}
+
+/**
+ * Which lookup-table rows (categories/locations) match a token, with typo
+ * tolerance. Exact, substring, then Levenshtein (<= ~35% of longer name)
+ * matches are all accepted so "walet" resolves to the "Wallet" category.
+ *
+ * @param array  $rows  Rows each having an 'id' and 'name' key.
+ * @param string $token Lowercased keyword token.
+ * @return int[] Matching ids (possibly empty).
+ */
+function fuzzy_ids_by_name(array $rows, string $token): array
+{
+    $ids  = [];
+    $tlen = mb_strlen($token);
+    foreach ($rows as $r) {
+        $name = mb_strtolower(trim((string)($r['name'] ?? '')));
+        if ($name === '') {
+            continue;
+        }
+        // Name-level substring (handles "wallet" inside "Wallets & Purses").
+        if (mb_strpos($name, $token) !== false) {
+            $ids[] = (int)$r['id'];
+            continue;
+        }
+        // Word-level typo tolerance: compare the token to each word of the
+        // name so a single typo still resolves ("walet" → "wallets").
+        if ($tlen < 3 || !function_exists('levenshtein')) {
+            continue;
+        }
+        $words = preg_split('/[^\p{L}\p{N}]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [$name];
+        foreach ($words as $word) {
+            if (mb_strlen($word) < 3) {
+                continue;
+            }
+            $dist = levenshtein($word, $token);
+            $max  = max(mb_strlen($word), $tlen);
+            if ($dist > 0 && $dist <= max(1, (int)round($max * 0.4))) {
+                $ids[] = (int)$r['id'];
+                break;
+            }
+        }
+    }
+    return array_values(array_unique($ids));
+}
+
+/**
+ * Build a "did you mean" suggestion from the closest known category /
+ * location names when a query returns nothing. Returns null when no token
+ * can be improved, e.g. "wallet fone" → "wallet phone".
+ */
+function suggest_search(string $q, array $categories, array $locations): ?string
+{
+    $tokens = search_tokens($q);
+    if (!$tokens || !function_exists('levenshtein')) {
+        return null;
+    }
+    $pool = [];
+    foreach (array_merge($categories, $locations) as $r) {
+        $name = mb_strtolower(trim((string)($r['name'] ?? '')));
+        if ($name === '') {
+            continue;
+        }
+        $words = preg_split('/[^\p{L}\p{N}]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        foreach ($words as $w) {
+            if (mb_strlen($w) >= 3 && !in_array($w, $pool, true)) {
+                $pool[] = $w;
+            }
+        }
+    }
+    if (!$pool) {
+        return null;
+    }
+
+    $changed = false;
+    $out     = [];
+    foreach ($tokens as $t) {
+        $best    = $t;
+        $bestDist = 0;
+        foreach ($pool as $word) {
+            if ($word === $t) {
+                $best = $t;
+                $bestDist = 0;
+                break;
+            }
+            $d = levenshtein($word, $t);
+            $limit = max(1, (int)round(max(mb_strlen($word), mb_strlen($t)) * 0.5));
+            if ($d <= $limit && ($best === $t || $d < $bestDist)) {
+                $best = $word;
+                $bestDist = $d;
+            }
+        }
+        if ($best !== $t) {
+            $changed = true;
+        }
+        $out[] = $best;
+    }
+    return $changed ? implode(' ', $out) : null;
+}
+
+/**
+ * Wrap each search token in <mark> tags (case-insensitive) for highlighting.
+ * $text must already be HTML-escaped.
+ */
+function highlight_terms(string $text, string $q): string
+{
+    $tokens = search_tokens($q, 2);
+    if (!$tokens) {
+        return $text;
+    }
+    $pats = array_map(static fn(string $t): string => preg_quote($t, '/'), $tokens);
+    return preg_replace('/(' . implode('|', $pats) . ')/iu', '<mark>$1</mark>', $text) ?? $text;
+}
+
+
 // ── Lookup tables ───────────────────────────────────────────
 function get_categories(): array
 {
@@ -184,6 +319,40 @@ function item_status_label(string $status): string
     ][$status] ?? ucfirst((string)$status);
 }
 
+/**
+ * Ready-to-echo Bootstrap badge for an item status. Single source of
+ * truth for the "badge bg-{colour}">{label}</span> pattern so it is
+ * not re-declared on every page that renders a status badge.
+ */
+function item_status_badge(string $status): string
+{
+    return '<span class="badge bg-' . item_status_color($status) . '">'
+        . e(item_status_label($status)) . '</span>';
+}
+
+/**
+ * Canonical contact-preference display map: label, Tabler icon, colour.
+ * Single source of truth for item_detail / my_reports / edit forms.
+ */
+function contact_pref_labels(): array
+{
+    return [
+        'phone'    => ['Phone', 'phone', 'success'],
+        'email'    => ['Email', 'mail', 'info'],
+        'whatsapp' => ['WhatsApp', 'brand-whatsapp', 'success'],
+    ];
+}
+
+/**
+ * One contact-preference entry as [label, icon, colour], falling back
+ * to "Phone" for an unknown/empty preference.
+ */
+function contact_pref_label(?string $pref): array
+{
+    $labels = contact_pref_labels();
+    return $labels[$pref ?? 'phone'] ?? $labels['phone'];
+}
+
 function claim_status_color(string $status): string
 {
     return [
@@ -258,8 +427,13 @@ function upload_image(array $file, string $destDir): ?string
         log_exception(new RuntimeException('Upload: failed to move uploaded file to ' . $destDir . $name . ' — ' . $reason));
         return null;
     }
-    // Downscale + transcode to WebP so cards/detail never ship the raw
-    // multi-MB original. Best-effort; the original stays the fallback.
+    // Re-encode in place first: strips ALL embedded metadata (EXIF/GPS,
+    // XMP, ICC, PNG text chunks) — GD never writes metadata, and JPEG
+    // EXIF orientation is baked into the pixels so photos stay upright.
+    // Then downscale + transcode to WebP from the clean file.
+    if (!strip_image_metadata($destDir . $name)) {
+        log_exception(new RuntimeException('Upload: metadata strip failed for ' . $destDir . $name));
+    }
     generate_image_variants($destDir . $name);
     return $name;
 }
@@ -360,6 +534,88 @@ function clear_unread_cache(int $userId): void
  * Best-effort: if GD/WebP is unavailable or the file is unreadable it
  * silently skips and the app falls back to the original image.
  */
+/**
+ * Re-encode an uploaded image in place, stripping ALL embedded metadata
+ * (EXIF/GPS, XMP, ICC profiles, PNG tEXt/iTXt chunks, etc.). GD never
+ * writes metadata, so a load → re-save cycle is a complete strip.
+ *
+ * JPEG EXIF orientation (values 2–8) is applied to the pixels first so
+ * phone photos don't come out sideways after the tag is removed.
+ *
+ * Best-effort: returns false (leaving the original untouched) when GD is
+ * unavailable or the file cannot be decoded — the caller decides whether
+ * that is fatal.
+ */
+function strip_image_metadata(string $path): bool
+{
+    if (!function_exists('imagecreatetruecolor') || !is_file($path)) {
+        return false;
+    }
+    $info = @getimagesize($path);
+    $mime = $info[2] ?? null;
+    $loader = match ($mime) {
+        IMAGETYPE_JPEG => 'imagecreatefromjpeg',
+        IMAGETYPE_PNG  => 'imagecreatefrompng',
+        IMAGETYPE_WEBP => 'imagecreatefromwebp',
+        default        => null,
+    };
+    if (!$loader || !function_exists($loader)) {
+        return false;
+    }
+    $img = @$loader($path);
+    if (!$img) {
+        return false;
+    }
+
+    // Bake EXIF orientation into the pixels (JPEG only) before the strip.
+    if ($mime === IMAGETYPE_JPEG && function_exists('exif_read_data')
+        && function_exists('imageflip') && function_exists('imagerotate')) {
+        $exif   = @exif_read_data($path);
+        $orient = (int)($exif['Orientation'] ?? 1);
+        if ($orient > 1 && $orient <= 8) {
+            if (function_exists('imagepalettetotruecolor')) {
+                @imagepalettetotruecolor($img);
+            }
+            $bg = imagecolorallocate($img, 255, 255, 255);
+            switch ($orient) {
+                case 2: @imageflip($img, IMG_FLIP_HORIZONTAL); break;
+                case 3: $rot = @imagerotate($img, 180, $bg); if ($rot) { imagedestroy($img); $img = $rot; } break;
+                case 4: @imageflip($img, IMG_FLIP_VERTICAL); break;
+                case 5: $rot = @imagerotate($img, 90, $bg);  if ($rot) { imagedestroy($img); $img = $rot; } @imageflip($img, IMG_FLIP_HORIZONTAL); break;
+                case 6: $rot = @imagerotate($img, -90, $bg); if ($rot) { imagedestroy($img); $img = $rot; } break;
+                case 7: $rot = @imagerotate($img, -90, $bg); if ($rot) { imagedestroy($img); $img = $rot; } @imageflip($img, IMG_FLIP_VERTICAL); break;
+                case 8: $rot = @imagerotate($img, 90, $bg);  if ($rot) { imagedestroy($img); $img = $rot; } break;
+            }
+        }
+    }
+
+    // Re-encode to a temp file in the same dir, then swap it in.
+    // GD output carries zero metadata. JPEG gets opaque white corners;
+    // PNG/WebP preserve alpha.
+    $tmp = $path . '.strip';
+    if ($mime === IMAGETYPE_JPEG) {
+        $ok = @imagejpeg($img, $tmp, 90);
+    } elseif ($mime === IMAGETYPE_PNG) {
+        imagealphablending($img, false);
+        imagesavealpha($img, true);
+        $ok = @imagepng($img, $tmp, 6);
+    } else {
+        imagealphablending($img, false);
+        imagesavealpha($img, true);
+        $ok = @imagewebp($img, $tmp, 85);
+    }
+    imagedestroy($img);
+    if (!$ok || !is_file($tmp)) {
+        @unlink($tmp);
+        return false;
+    }
+    if (!@rename($tmp, $path)) {          // rename() overwrites on Win + POSIX
+        @copy($tmp, $path);               // fallback for locked/AV'd targets
+        @unlink($tmp);
+    }
+    return true;
+}
+
 function generate_image_variants(string $srcPath): void
 {
     if (!function_exists('imagecreatetruecolor') || !function_exists('imagewebp')) {
@@ -390,7 +646,7 @@ function generate_image_variants(string $srcPath): void
     $base = pathinfo($srcPath, PATHINFO_FILENAME);
 
     write_webp_variant($img, $srcW, $srcH, 1600, $dir . $base . '.webp', 82);
-    write_webp_variant($img, $srcW, $srcH, 800,  $dir . 'thumb_' . $base . '.webp', 78);
+    write_webp_variant($img, $srcW, $srcH, 480,  $dir . 'thumb_' . $base . '.webp', 78);
     imagedestroy($img);
 }
 
@@ -429,11 +685,11 @@ function image_src(string $uploadSubdir, ?string $imagePath, string $variant = '
     $ext  = strtolower((string)pathinfo($imagePath, PATHINFO_EXTENSION));
     if (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
         $cand = ($variant === 'thumb' ? 'thumb_' : '') . $base . '.webp';
-        if (is_file(UPLOAD_DIR . '/' . $subdir . '/' . $cand)) {
-            return APP_URL . '/uploads/' . $subdir . '/' . $cand;
+        if (is_file(UPLOAD_DIR . '/' . $uploadSubdir . '/' . $cand)) {
+            return APP_URL . '/uploads/' . $uploadSubdir . '/' . $cand;
         }
     }
-    return APP_URL . '/uploads/' . $subdir . '/' . $imagePath;
+    return APP_URL . '/uploads/' . $uploadSubdir . '/' . $imagePath;
 }
 
 /**
@@ -463,6 +719,12 @@ function delete_upload(string $subdir, ?string $imagePath): void
 function set_flash(string $key, string $msg): void
 {
     $_SESSION['flash'][$key] = $msg;
+}
+
+function is_dev_env(): bool
+{
+    $env = defined('APP_ENV') ? APP_ENV : 'production';
+    return in_array($env, ['local', 'dev', 'development'], true);
 }
 
 function get_flash(string $key): ?string
@@ -523,6 +785,13 @@ function claim_confidence(array $questions, array $answers): int
     if (!$questions) {
         return 0;
     }
+    // Local tokeniser (self-contained — deliberately does not depend on the
+    // match module) so this helper works wherever it is loaded.
+    $keywords = static function (string $text): array {
+        $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text)) ?: [];
+        $words = array_filter($words, static fn ($w) => mb_strlen(trim((string)$w)) >= 4);
+        return array_values(array_unique(array_map('trim', $words)));
+    };
     $answered = 0;
     $total    = 0;
     foreach ($questions as $i => $qa) {
@@ -539,8 +808,8 @@ function claim_confidence(array $questions, array $answers): int
             $total += 50; // question had no recorded answer — partial credit
             continue;
         }
-        $expKw = match_keywords($expected);
-        $givKw = match_keywords($given);
+        $expKw = $keywords($expected);
+        $givKw = $keywords($given);
         if (!$expKw) {
             $total += 50;
             continue;
@@ -603,6 +872,14 @@ function set_finder_opinion(int $claimId, int $userId, string $opinion, ?string 
 function expire_stale_claims(int $days): int
 {
     $pdo = db();
+    $expired = $pdo->query(
+        "SELECT c.id, c.claimant_id, i.title AS item_title, i.id AS item_id
+         FROM claims c JOIN items i ON i.id = c.item_id
+         WHERE c.status='pending' AND c.decision_due_at IS NOT NULL AND c.decision_due_at < NOW()"
+    )->fetchAll();
+    if (!$expired) {
+        return 0;
+    }
     $stmt = $pdo->prepare(
         "UPDATE claims
          SET status='rejected', reject_reason=?,
@@ -614,10 +891,7 @@ function expire_stale_claims(int $days): int
     $count = $stmt->rowCount();
     if ($count > 0) {
         invalidate_stats_cache();
-        foreach ($pdo->prepare("SELECT id, claimant_id, item_title, item_id FROM (
-                SELECT c.id, c.claimant_id, i.title AS item_title, i.id AS item_id
-                FROM claims c JOIN items i ON i.id=c.item_id
-                WHERE c.status='rejected') t")->fetchAll() as $c) {
+        foreach ($expired as $c) {
             add_notification((int)$c['claimant_id'],
                 "Your claim for '{$c['item_title']}' expired without a decision.",
                 '/pages/item_detail.php?id=' . $c['item_id'], 'claims_updates');
@@ -754,9 +1028,12 @@ function review_claim(int $claimId, string $action, int $reviewerId, ?string $re
 
             require_once __DIR__ . '/mailer.php';
             require_once __DIR__ . '/whatsapp.php';
+            require_once __DIR__ . '/telegram.php';
             if (check_email_pref($c['claimant_id'], 'claims_updates')) {
                 notify_claim_approved($c['claimant_email'], $c['claimant_name'], $c['item_title'], $ref);
             }
+            wa_claim_approved($c['claimant_id'], $c['item_title'], $ref);
+            tg_claim_approved($c['claimant_id'], $c['item_title'], $ref);
 
             log_audit('approve', 'claim', $claimId, 'Approved. Reference: ' . $ref . ' (confidence ' . $confidence . ')', $reviewerId);
             invalidate_stats_cache();
@@ -777,10 +1054,12 @@ function review_claim(int $claimId, string $action, int $reviewerId, ?string $re
 
             require_once __DIR__ . '/mailer.php';
             require_once __DIR__ . '/whatsapp.php';
+            require_once __DIR__ . '/telegram.php';
             if (check_email_pref($c['claimant_id'], 'claims_updates')) {
                 notify_claim_rejected($c['claimant_email'], $c['claimant_name'], $c['item_title'], $reason ?: 'No reason given');
             }
             wa_claim_rejected($c['claimant_id'], $c['item_title'], $reason ?: 'No reason given');
+            tg_claim_rejected($c['claimant_id'], $c['item_title'], $reason ?: 'No reason given');
 
             log_audit('reject', 'claim', $claimId, $reason ?: 'Rejected without reason', $reviewerId);
             invalidate_stats_cache();
@@ -845,7 +1124,7 @@ function review_appeal(int $claimId, string $decision, int $reviewerId, ?string 
     try {
         if ($decision === 'dismiss') {
             $pdo->prepare(
-                "UPDATE claims SET appeal_decision='dismissed', appeal_decision_by=?, appeal_decision_at=NOW(), decision_due_at=NULL WHERE id=?"
+                "UPDATE claims SET status='rejected', appeal_decision='dismissed', appeal_decision_by=?, appeal_decision_at=NOW(), decision_due_at=NULL WHERE id=?"
             )->execute([$reviewerId, $claimId]);
 
             add_notification($c['claimant_id'],
@@ -861,6 +1140,36 @@ function review_appeal(int $claimId, string $decision, int $reviewerId, ?string 
         log_exception($e);
         return ['ok' => false, 'message' => 'Something went wrong while processing the appeal.'];
     }
+}
+
+/**
+ * A rejected claimant may appeal the decision (Weakness 4). Validates that
+ * the caller is the claimant and the claim was rejected (not yet decided).
+ */
+function submit_appeal(int $claimId, int $userId, string $reason): array
+{
+    $reason = trim(sanitize($reason));
+    if ($reason === '') {
+        return ['ok' => false, 'message' => "Please explain why you're appealing the decision."];
+    }
+    $pdo = db();
+    $stmt = $pdo->prepare(
+        "SELECT cl.id, cl.item_id, cl.status, cl.appeal_decision, i.title AS item_title
+         FROM claims cl JOIN items i ON i.id = cl.item_id
+         WHERE cl.id=? AND cl.claimant_id=? AND cl.status='rejected'"
+    );
+    $stmt->execute([$claimId, $userId]);
+    $c = $stmt->fetch();
+    if (!$c) {
+        return ['ok' => false, 'message' => 'This claim is not eligible for appeal.'];
+    }
+    if ($c['appeal_decision'] !== 'none') {
+        return ['ok' => false, 'message' => 'An appeal decision has already been made for this claim.'];
+    }
+    $pdo->prepare("UPDATE claims SET status='appealed', appeal_reason=? WHERE id=? AND status='rejected'")
+        ->execute([$reason, $claimId]);
+    log_audit('appeal', 'claim', $claimId, 'Appealed by claimant: ' . $reason, $userId);
+    return ['ok' => true, 'message' => "Your appeal for '{$c['item_title']}' has been submitted and will be reviewed."];
 }
 
 // ── CSRF ────────────────────────────────────────────────────
@@ -909,6 +1218,37 @@ function verify_password(string $password, string $hash): bool
 function generate_ref(): string
 {
     return 'ARU-' . strtoupper(bin2hex(random_bytes(4)));
+}
+
+// ── Login brute-force protection ─────────────────────────────
+/**
+ * True when more than $max failed attempts for this (email, IP) pair
+ * happened within the last $minutes — used to lock the login form.
+ */
+function login_attempt_blocked(string $email, string $ip, int $max = 5, int $minutes = 15): bool
+{
+    $cutoff = date('Y-m-d H:i:s', time() - $minutes * 60);
+    $stmt = db()->prepare(
+        'SELECT COUNT(*) FROM login_attempts WHERE email=? AND ip=? AND attempted_at >= ?'
+    );
+    $stmt->execute([strtolower($email), $ip, $cutoff]);
+    return (int)$stmt->fetchColumn() >= $max;
+}
+
+/** Record one failed sign-in attempt. */
+function record_failed_login(string $email, string $ip): void
+{
+    db()->prepare('INSERT INTO login_attempts (email, ip) VALUES (?,?)')
+        ->execute([strtolower($email), $ip]);
+    // Opportunistic prune so the table never grows unbounded.
+    db()->exec("DELETE FROM login_attempts WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 1 HOUR)");
+}
+
+/** Forget this user's failed attempts after a successful sign-in. */
+function clear_failed_login(string $email, string $ip): void
+{
+    db()->prepare('DELETE FROM login_attempts WHERE email=? AND ip=?')
+        ->execute([strtolower($email), $ip]);
 }
 
 /**
@@ -980,7 +1320,7 @@ function unread_count(int $userId): int
 function get_notification_prefs(int $userId): array
 {
     $defaults = [
-        'in_app' => 1, 'email' => 1, 'whatsapp' => 0,
+        'in_app' => 1, 'email' => 1, 'whatsapp' => 0, 'telegram' => 0,
         'potential_matches' => 1, 'claims_updates' => 1,
     ];
     $stmt = db()->prepare('SELECT * FROM notification_preferences WHERE user_id=?');
@@ -992,19 +1332,20 @@ function get_notification_prefs(int $userId): array
 function save_notification_prefs(int $userId, array $post): void
 {
     $prefs = get_notification_prefs($userId);
-    foreach (['in_app', 'email', 'whatsapp', 'potential_matches', 'claims_updates'] as $field) {
+    foreach (['in_app', 'email', 'whatsapp', 'telegram', 'potential_matches', 'claims_updates'] as $field) {
         $prefs[$field] = !empty($post[$field]) ? 1 : 0;
     }
 
     db()->prepare(
         "INSERT INTO notification_preferences
-            (user_id, in_app, email, whatsapp, potential_matches, claims_updates)
-         VALUES (?,?,?,?,?,?)
+            (user_id, in_app, email, whatsapp, telegram, potential_matches, claims_updates)
+         VALUES (?,?,?,?,?,?,?)
          ON DUPLICATE KEY UPDATE
             in_app=VALUES(in_app), email=VALUES(email), whatsapp=VALUES(whatsapp),
+            telegram=VALUES(telegram),
             potential_matches=VALUES(potential_matches), claims_updates=VALUES(claims_updates)"
     )->execute([
-        $userId, $prefs['in_app'], $prefs['email'], $prefs['whatsapp'],
+        $userId, $prefs['in_app'], $prefs['email'], $prefs['whatsapp'], $prefs['telegram'],
         $prefs['potential_matches'], $prefs['claims_updates'],
     ]);
 }
@@ -1094,152 +1435,21 @@ function check_email_pref(int $userId, string $type = 'general'): bool
     return true;
 }
 
-// ── Automatic match detection ───────────────────────────────
 /**
- * Enqueue an item for background match-checking.
- *
- * Report pages call this instead of running the expensive scan inline,
- * so submission never blocks on matching or e-mail delivery. The cron
- * worker api/process_matches.php drains match_queue.
+ * Should this user receive Telegram messages for the given type?
+ * (The actual chat binding is checked in tg_user_chat_id().)
  */
-function queue_match(int $itemId): void
+function check_telegram_pref(int $userId, string $type = 'general'): bool
 {
-    db()->prepare('INSERT IGNORE INTO match_queue (item_id) VALUES (?)')->execute([$itemId]);
-}
-
-/**
- * Split text into unique keyword tokens (>= 4 chars) for matching.
- */
-function match_keywords(string $text): array
-{
-    $words = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($text)) ?: [];
-    $words = array_filter($words, static function ($w) {
-        return mb_strlen(trim((string)$w)) >= 4;
-    });
-    return array_values(array_unique(array_map('trim', $words)));
-}
-
-/**
- * Weighted similarity between two reports.
- *
- * Weights are applied per shared keyword (they bias title matches much
- * higher than bare description overlap):
- *   title ∩ title = +3    title ∩ desc = +2    desc ∩ desc = +1
- *
- * A pair is reported as a potential match when it reaches at least
- * MATCH_THRESHOLD points (default 3) — i.e. one shared title keyword
- * or a few distinctive description words.
- */
-function match_score(array $aTitle, array $aDesc, array $bTitle, array $bDesc): int
-{
-    $aTitle = array_flip($aTitle); $bTitle = array_flip($bTitle);
-    $aDesc  = array_flip($aDesc);  $bDesc  = array_flip($bDesc);
-
-    $score = 0;
-    foreach ($aTitle as $word => $_) {
-        if (isset($bTitle[$word])) $score += 3;
-        if (isset($bDesc[$word]))  $score += 2;
+    $prefs = get_notification_prefs($userId);
+    if (empty($prefs['telegram'])) {
+        return false;
     }
-    foreach ($aDesc as $word => $_) {
-        if (isset($bTitle[$word])) $score += 2;
-        if (isset($bDesc[$word]))  $score += 1;
+    $typeKeys = ['potential_matches', 'claims_updates'];
+    if (in_array($type, $typeKeys, true) && empty($prefs[$type])) {
+        return false;
     }
-    return $score;
-}
-
-/**
- * Run match detection for one item against all open items of the
- * opposite type. Strong pairs are recorded in match_log (deduped via
- * INSERT IGNORE) and BOTH reporters are notified symmetrically —
- * in-app plus email (respecting the recipient's preferences).
- *
- * Returns the number of new matches created.
- */
-function match_item(PDO $pdo, int $itemId): int
-{
-    $stmt = $pdo->prepare(
-        "SELECT i.id, i.user_id, i.type, i.title, i.description,
-                u.email AS reporter_email, u.full_name AS reporter_name
-         FROM items i
-         JOIN users u ON u.id = i.user_id
-         WHERE i.id=? AND i.is_hidden = 0"
-    );
-    $stmt->execute([$itemId]);
-    $item = $stmt->fetch();
-    if (!$item) {
-        return 0;
-    }
-
-    $titleKw = match_keywords($item['title']);
-    $descKw  = match_keywords($item['description']);
-    if (!$titleKw && !$descKw) {
-        return 0;
-    }
-
-    $otherType = $item['type'] === 'lost' ? 'found' : 'lost';
-
-    // Narrow the candidate pool. With the FULLTEXT index present this is a
-    // single index-backed boolean MATCH on the strongest keywords (space-
-    // separated = OR); otherwise fall back to the old per-keyword LIKE OR.
-    $terms  = array_slice(array_unique(array_merge($titleKw, $descKw)), 0, 6);
-    $where  = [];
-    $params = [$otherType, (int)$item['user_id']];
-    if (items_fulltext_available()) {
-        $where[] = 'MATCH(i.title, i.description) AGAINST(? IN BOOLEAN MODE)';
-        $params[] = implode(' ', $terms);
-    } else {
-        foreach ($terms as $w) {
-            $where[]  = '(LOWER(i.title) LIKE ? OR LOWER(i.description) LIKE ?)';
-            $params[] = '%' . $w . '%';
-            $params[] = '%' . $w . '%';
-        }
-    }
-
-    $stmt = $pdo->prepare(
-        "SELECT i.id, i.user_id, i.type, i.title, i.description,
-                u.email AS reporter_email, u.full_name AS reporter_name
-         FROM items i
-         JOIN users u ON u.id = i.user_id
-         WHERE i.type=? AND i.status='open' AND i.user_id<>? AND i.is_hidden = 0
-           AND (" . implode(' OR ', $where) . ")
-         ORDER BY i.created_at DESC"
-    );
-    $stmt->execute($params);
-
-    $found     = 0;
-    $threshold = (int)get_setting('match_threshold', MATCH_THRESHOLD); // hoisted: avoid a query per candidate
-    foreach ($stmt->fetchAll() as $cand) {
-        $candTitle = match_keywords($cand['title']);
-        $candDesc  = match_keywords($cand['description']);
-        $score     = match_score($titleKw, $descKw, $candTitle, $candDesc);
-
-        // Reject false positives from a single shared word: at threshold 3
-        // one common title keyword (e.g. "phone", "black") is enough to
-        // trigger a match. Require at least two DISTINCT shared keywords
-        // in addition to the score threshold, so a lone generic word can
-        // never create a potential-match pair.
-        $shared = count(array_unique(array_intersect(
-            array_merge($titleKw, $descKw),
-            array_merge($candTitle, $candDesc)
-        )));
-        if ($score < $threshold || $shared < 2) {
-            continue;
-        }
-
-        // Normalise pair order: lost first, found second.
-        $lostId  = $item['type'] === 'lost' ? $item['id'] : $cand['id'];
-        $foundId = $item['type'] === 'found' ? $item['id'] : $cand['id'];
-
-        $ins = $pdo->prepare('INSERT IGNORE INTO match_log (lost_item_id, found_item_id, score) VALUES (?,?,?)');
-        $ins->execute([$lostId, $foundId, $score]);
-        if ($ins->rowCount() === 0) {
-            continue; // pair already recorded — dedup
-        }
-
-        notify_match_pair($item, $cand);
-        $found++;
-    }
-    return $found;
+    return true;
 }
 
 // ── Saved-search subscriptions ("notify me about X") ────────
@@ -1332,38 +1542,16 @@ function notify_saved_search_matches(PDO $pdo, int $itemId): void
                 '/pages/item_detail.php?id=' . $itemId,
                 'potential_matches'
             );
+            if (check_telegram_pref((int)$s['user_id'], 'potential_matches')) {
+                require_once __DIR__ . '/telegram.php';
+                tg_saved_search_match(
+                    (int)$s['user_id'],
+                    (string)($s['label'] ?? ''),
+                    (string)$item['title'],
+                    $itemId
+                );
+            }
         }
     }
 }
 
-/**
- * Symmetric notification for a matched pair. Both reporters get an
- * in-app notification and (if enabled + email available) an email.
- */
-function notify_match_pair(array $item, array $cand): void
-{
-    $lost  = $item['type'] === 'lost'  ? $item : $cand;
-    $found = $item['type'] === 'found' ? $item : $cand;
-
-    add_notification(
-        (int)$lost['user_id'],
-        "Possible match: your lost report '{$lost['title']}' may match a found item '{$found['title']}'.",
-        '/pages/item_detail.php?id=' . $found['id'],
-        'potential_matches'
-    );
-    add_notification(
-        (int)$found['user_id'],
-        "Possible match: your found report '{$found['title']}' may relate to a lost item '{$lost['title']}'.",
-        '/pages/item_detail.php?id=' . $lost['id'],
-        'potential_matches'
-    );
-
-    require_once __DIR__ . '/mailer.php';
-
-    if (check_email_pref((int)$lost['user_id'], 'potential_matches')) {
-        notify_match($lost['reporter_email'], $lost['reporter_name'], $lost['title'], $found['title'], (int)$found['id']);
-    }
-    if (check_email_pref((int)$found['user_id'], 'potential_matches')) {
-        notify_match_found($found['reporter_email'], $found['reporter_name'], $found['title'], $lost['title'], (int)$lost['id']);
-    }
-}

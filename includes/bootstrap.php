@@ -24,7 +24,17 @@ declare(strict_types=1);
 require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/helpers.php';
+require_once __DIR__ . '/matching.php';
 require_once __DIR__ . '/auth.php';
+
+// Composer autoloader — used for the claim-receipt stack (QR code +
+// PDF libraries). Guarded so the app still boots on installs where
+// `composer install` has not been run yet.
+$__aruAutoload = __DIR__ . '/../vendor/autoload.php';
+if (is_file($__aruAutoload)) {
+    require_once $__aruAutoload;
+}
+unset($__aruAutoload);
 
 // ── Clean 404 ───────────────────────────────────────────────
 /**
