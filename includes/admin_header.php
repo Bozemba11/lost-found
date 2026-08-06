@@ -28,9 +28,9 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
     })();
   </script>
   <title><?= e($page_title ?? 'Admin') ?> | Lost and Found</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.min.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/vendor/bootstrap/5.3.2/bootstrap.min.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/vendor/tabler/tabler-icons.min.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/vendor/chart/4.4.0/chart.min.css" rel="stylesheet">
   <link href="<?= APP_URL ?>/assets/css/style.min.css?v=<?= e(APP_VERSION) ?>" rel="stylesheet">
   <link href="<?= APP_URL ?>/assets/css/admin.min.css?v=<?= e(APP_VERSION) ?>" rel="stylesheet">
 </head>
@@ -70,6 +70,9 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
       <a href="<?= APP_URL ?>/admin/return.php" class="nav-item <?= $current_page === 'return.php' ? 'active' : '' ?>">
         <i class="ti ti-circle-check"></i><span>Returns</span>
       </a>
+      <a href="<?= APP_URL ?>/admin/matches.php" class="nav-item <?= $current_page === 'matches.php' ? 'active' : '' ?>">
+        <i class="ti ti-git-merge"></i><span>Matches</span>
+      </a>
       <a href="<?= APP_URL ?>/admin/moderation.php" class="nav-item <?= $current_page === 'moderation.php' ? 'active' : '' ?>">
         <i class="ti ti-eye-off"></i><span>Moderation</span>
       </a>
@@ -82,6 +85,14 @@ $current_page = basename($_SERVER['SCRIPT_NAME']);
       <a href="<?= APP_URL ?>/admin/health.php" class="nav-item <?= $current_page === 'health.php' ? 'active' : '' ?>">
         <i class="ti ti-heartbeat"></i><span>System Health</span>
       </a>
+      <a href="<?= APP_URL ?>/admin/backup.php" class="nav-item <?= $current_page === 'backup.php' ? 'active' : '' ?>">
+        <i class="ti ti-database-export"></i><span>Backup &amp; Restore</span>
+      </a>
+      <?php if (is_dev_env()): ?>
+      <a href="<?= APP_URL ?>/dev/mailbox.php" class="nav-item">
+        <i class="ti ti-mailbox"></i><span>Dev Mailbox</span>
+      </a>
+      <?php endif; ?>
       <a href="<?= APP_URL ?>/pages/browse.php" class="nav-item" target="_blank">
         <i class="ti ti-eye"></i><span>Browse Items</span>
       </a>

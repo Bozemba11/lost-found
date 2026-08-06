@@ -25,8 +25,8 @@ $__isSec    = $__user && in_array($__user['role'], ['security', 'admin'], true);
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/vendor/bootstrap/5.3.3/bootstrap.min.css" rel="stylesheet">
+  <link href="<?= APP_URL ?>/assets/vendor/tabler/tabler-icons.min.css" rel="stylesheet">
   <link href="<?= APP_URL ?>/assets/css/public.min.css?v=<?= e(APP_VERSION) ?>" rel="stylesheet">
 </head>
 <body>

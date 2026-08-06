@@ -1,7 +1,8 @@
 <?php
 // ============================================================
 // auth/register.php - Create an account
-// Access is restricted to official @aru.ac.tz email addresses.
+// Registration is restricted to official @aru.ac.tz addresses,
+// matching the sign-in guard and the messaging shown on the forms.
 // ============================================================
 require_once __DIR__ . '/../includes/bootstrap.php';
 
@@ -33,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors['email'] = 'Please enter a valid email address.';
         } elseif (!is_aru_email($email)) {
-            $errors['email'] = 'Registration is restricted to official @aru.ac.tz addresses.';
+            $errors['email'] = 'Only official @aru.ac.tz addresses can access this system.';
         } else {
             $dup = db()->prepare('SELECT id FROM users WHERE email=?');
             $dup->execute([$email]);
@@ -110,12 +111,11 @@ require_once __DIR__ . '/../includes/header.php';
           </div>
 
           <div class="mb-3">
-            <label for="email" class="form-label">ARU Email</label>
+            <label for="email" class="form-label">Email</label>
             <div class="input-group has-validation">
               <span class="input-group-text"><i class="ti ti-mail"></i></span>
               <input type="email" name="email" id="email" required
-                title="Must be an official @aru.ac.tz address"
-                placeholder="you@aru.ac.tz"
+                placeholder="you@example.com"
                 value="<?= e($old['email']) ?>"
                 class="form-control <?= !empty($errors['email']) ? 'is-invalid' : '' ?>">
               <div class="invalid-feedback"><?= e($errors['email'] ?? 'Enter your official ARU email.') ?></div>
@@ -174,13 +174,5 @@ require_once __DIR__ . '/../includes/header.php';
   </div>
 </div>
 
-<script>
-  function togglePw() {
-    var el = document.getElementById('password');
-    var icon = document.getElementById('eyeIcon');
-    if (el.type === 'password') { el.type = 'text'; icon.className = 'ti ti-eye-off'; }
-    else { el.type = 'password'; icon.className = 'ti ti-eye'; }
-  }
-</script>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
 

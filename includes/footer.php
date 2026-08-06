@@ -5,7 +5,7 @@
   <span class="text-secondary">&copy; <?= date('Y') ?> Ardhi University. All rights reserved.</span>
 </footer>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="<?= APP_URL ?>/assets/vendor/bootstrap/5.3.3/bootstrap.bundle.min.js"></script>
 <script>
   // data-confirm="…" → confirm() before form submit
   document.querySelectorAll('form[data-confirm], button[data-confirm]').forEach(function (el) {
@@ -27,6 +27,16 @@
       bs.close();
     });
   }, 5000);
+  // Toggle password field visibility (shared by login/register)
+  if (typeof togglePw === 'undefined') {
+    window.togglePw = function () {
+      var el = document.getElementById('password');
+      var icon = document.getElementById('eyeIcon');
+      if (!el) return;
+      if (el.type === 'password') { el.type = 'text'; if (icon) icon.className = 'ti ti-eye-off'; }
+      else { el.type = 'password'; if (icon) icon.className = 'ti ti-eye'; }
+    };
+  }
 </script>
 </body>
 </html>
