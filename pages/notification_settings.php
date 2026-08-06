@@ -14,14 +14,34 @@ $success   = false;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf()) {
-        $errors['_general'] = "Invalid request.";
+        set_flash('error', 'Invalid request — please try again.');
     } else {
-        save_notification_prefs($uid, $_POST);
-        $success = true;
+        // Telegram pairing actions
+        require_once __DIR__ . '/../includes/telegram.php';
+        if (($_POST['tg_action'] ?? '') === 'new_code') {
+            tg_new_pair_code($uid);
+            set_flash('success', 'Pairing code generated — send it to the bot within 15 minutes.');
+        } elseif (($_POST['tg_action'] ?? '') === 'unlink') {
+            tg_unlink($uid);
+            set_flash('success', 'Telegram chat unlinked.');
+        } else {
+            save_notification_prefs($uid, $_POST);
+            set_flash('success', 'Notification preferences saved.');
+        }
     }
+    header('Location: ' . APP_URL . '/pages/notification_settings.php');
+    exit;
 }
 
 $prefs = get_notification_prefs($uid);
+
+// Linked Telegram chat + any pending pairing code.
+$stmt = $pdo->prepare('SELECT telegram_chat_id FROM users WHERE id=?');
+$stmt->execute([$uid]);
+$tgChatId = $stmt->fetchColumn() ?: null;
+$stmt = $pdo->prepare("SELECT code FROM telegram_pair_codes WHERE user_id=? AND used=0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1");
+$stmt->execute([$uid]);
+$tgPendingCode = $stmt->fetchColumn() ?: null;
 
 $page_title    = 'Notification Settings';
 $page_subtitle = 'Choose how and when you want to be notified.';
@@ -29,18 +49,6 @@ require_once __DIR__ . '/../includes/header.php';
 ?>
 <div class="row justify-content-center">
   <div class="col-lg-8">
-
-    <?php if ($success): ?>
-      <div class="alert alert-success d-flex align-items-center gap-2">
-        <i class="ti ti-circle-check"></i><span>Notification preferences saved successfully.</span>
-      </div>
-    <?php endif; ?>
-
-    <?php if (!empty($errors['_general'])): ?>
-      <div class="alert alert-danger d-flex align-items-center gap-2">
-        <i class="ti ti-alert-circle"></i><span><?= e($errors['_general']) ?></span>
-      </div>
-    <?php endif; ?>
 
     <div class="card shadow-sm">
       <div class="card-body p-4">
@@ -89,7 +97,19 @@ require_once __DIR__ . '/../includes/header.php';
               <input class="form-check-input" type="checkbox" name="whatsapp" value="1" id="ns_whatsapp" <?= $prefs['whatsapp'] ? 'checked' : '' ?>>
             </div>
           </div>
-
+          <div class="d-flex align-items-center justify-content-between py-2 border-bottom">
+            <div class="d-flex align-items-center gap-3">
+              <i class="ti ti-brand-telegram text-info fs-4"></i>
+              <div>
+                <p class="fw-medium mb-0">Telegram Notifications</p>
+                <p class="small text-muted mb-0">Server-side alerts via the <?= e(APP_NAME) ?> bot</p>
+              </div>
+            </div>
+            <div class="form-check form-switch mb-0">
+              <input type="hidden" name="telegram" value="0">
+              <input class="form-check-input" type="checkbox" name="telegram" value="1" id="ns_telegram" <?= $prefs['telegram'] ? 'checked' : '' ?>>
+            </div>
+          </div>
 
           <!-- Events -->
           <h5 class="fw-semibold mt-5 mb-3">What would you like to hear about?</h5>
@@ -128,6 +148,49 @@ require_once __DIR__ . '/../includes/header.php';
           </div>
           <p class="text-center text-muted small mt-3 mb-0">You can change these settings anytime.</p>
         </form>
+      </div>
+    </div>
+
+    <!-- Telegram linking -->
+    <div class="card shadow-sm mt-4">
+      <div class="card-body p-4">
+        <h5 class="fw-semibold mb-1"><i class="ti ti-brand-telegram text-info me-1"></i>Link Telegram</h5>
+        <p class="small text-muted mb-3">Receive claim and match alerts on your phone via the Telegram bot.</p>
+
+        <?php if ($tgChatId): ?>
+          <div class="d-flex align-items-center justify-content-between">
+            <div>
+              <span class="badge bg-success-subtle text-success"><i class="ti ti-circle-check me-1"></i>Linked</span>
+              <span class="small text-muted ms-2">Chat ID <?= e($tgChatId) ?></span>
+            </div>
+            <form method="POST" class="m-0" onsubmit="return confirm('Unlink this Telegram chat?')">
+              <?= csrf_field() ?>
+              <input type="hidden" name="tg_action" value="unlink">
+              <button type="submit" class="btn btn-outline-danger btn-sm"><i class="ti ti-plug-x me-1"></i>Unlink</button>
+            </form>
+          </div>
+        <?php else: ?>
+          <div class="border rounded-3 p-3 bg-body-tertiary">
+            <p class="small mb-2"><strong>How to connect:</strong></p>
+            <ol class="small text-muted mb-3 ps-3">
+              <li>Open <strong>Telegram</strong> and search for the <?= e(APP_NAME) ?> bot.</li>
+              <li>Generate a pairing code with the button below.</li>
+              <li>Send <code>/start &lt;CODE&gt;</code> to the bot in Telegram.</li>
+            </ol>
+            <form method="POST" class="d-flex align-items-center gap-3">
+              <?= csrf_field() ?>
+              <input type="hidden" name="tg_action" value="new_code">
+              <button type="submit" class="btn btn-info text-white btn-sm"><i class="ti ti-refresh me-1"></i>Generate pairing code</button>
+              <?php if ($tgPendingCode): ?>
+                <code class="fs-5 fw-bold"><?= e($tgPendingCode) ?></code>
+                <span class="small text-muted">send <code>/start <?= e($tgPendingCode) ?></code> to the bot</span>
+              <?php endif; ?>
+            </form>
+            <?php if (!$tgPendingCode): ?>
+              <p class="small text-muted mt-2 mb-0">No active code — click the button to create one (valid 15 minutes).</p>
+            <?php endif; ?>
+          </div>
+        <?php endif; ?>
       </div>
     </div>
   </div>

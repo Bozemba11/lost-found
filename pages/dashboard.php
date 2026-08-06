@@ -82,24 +82,26 @@ require_once __DIR__ . '/../includes/header.php';
   <!-- Quick Actions -->
   <div class="col-lg-5">
     <h5 class="fw-semibold mb-3">Quick Actions</h5>
-    <a href="<?= APP_URL ?>/pages/report_lost.php" class="card card-hover text-decoration-none text-body mb-3">
-      <div class="card-body d-flex align-items-center gap-3">
-        <div class="icon-circle icon-circle--green"><i class="ti ti-magnifying-glass"></i></div>
-        <div>
-          <p class="fw-semibold mb-0">Report Lost Item</p>
-          <p class="text-muted small mb-0">Lost something? Don't worry, we're here to help the community recover your belongings!</p>
+    <div class="d-flex flex-column gap-3 h-100">
+      <a href="<?= APP_URL ?>/pages/report_lost.php" class="card card-hover text-decoration-none text-body">
+        <div class="card-body d-flex align-items-center gap-3">
+          <div class="icon-circle icon-circle--green"><i class="ti ti-magnifying-glass"></i></div>
+          <div>
+            <p class="fw-semibold mb-0">Report Lost Item</p>
+            <p class="text-muted small mb-0">Lost something? Don't worry, we're here to help the community recover your belongings!</p>
+          </div>
         </div>
-      </div>
-    </a>
-    <a href="<?= APP_URL ?>/pages/browse.php" class="card card-hover text-decoration-none text-body">
-      <div class="card-body d-flex align-items-center gap-3">
-        <div class="icon-circle icon-circle--lime"><i class="ti ti-search"></i></div>
-        <div>
-          <p class="fw-semibold mb-0">Browse Found Items</p>
-          <p class="text-muted small mb-0">Explore the central repository for your missing belongings and reunite with them.</p>
+      </a>
+      <a href="<?= APP_URL ?>/pages/browse.php" class="card card-hover text-decoration-none text-body">
+        <div class="card-body d-flex align-items-center gap-3">
+          <div class="icon-circle icon-circle--lime"><i class="ti ti-search"></i></div>
+          <div>
+            <p class="fw-semibold mb-0">Browse Found Items</p>
+            <p class="text-muted small mb-0">Explore the central repository for your missing belongings and reunite with them.</p>
+          </div>
         </div>
-      </div>
-    </a>
+      </a>
+    </div>
   </div>
 
   <!-- Community Impact -->
@@ -123,38 +125,40 @@ require_once __DIR__ . '/../includes/header.php';
 
   <!-- Recent Activity -->
   <div class="col-lg-4">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <h5 class="fw-semibold mb-0">Recent Activity</h5>
-      <a href="<?= APP_URL ?>/pages/browse.php" class="text-success small">View all</a>
-    </div>
-    <?php if ($recent): ?>
-      <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= (int)$recent['id'] ?>" class="card card-hover text-decoration-none text-body">
-        <div class="card-body">
-          <div class="d-flex gap-3">
-            <?php if (!empty($recent['image_path'])): ?>
-              <img src="<?= image_src('items', $recent['image_path'], 'thumb') ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover" loading="lazy" decoding="async">
-            <?php else: ?>
-              <img src="<?= category_placeholder_image($recent['cat_name']) ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover"
-                onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
-              <div class="d-none align-items-center justify-content-center bg-light text-muted rounded-3" style="width:80px;height:80px"><i class="ti ti-photo"></i></div>
-            <?php endif; ?>
-            <div class="flex-grow-1">
-              <span class="badge bg-success-subtle text-success text-uppercase mb-2"><?= e($recent['type']) ?></span>
-              <p class="fw-semibold mb-1"><?= e($recent['title']) ?></p>
-              <p class="text-muted small mb-0"><?= e($recent['loc_name']) ?> &bull; <?= time_ago($recent['created_at']) ?></p>
-              <p class="btn btn-primary w-100 mt-3 py-2 small fw-semibold">View Details</p>
+    <div class="d-flex flex-column h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="fw-semibold mb-0">Recent Activity</h5>
+        <a href="<?= APP_URL ?>/pages/browse.php" class="text-success small">View all</a>
+      </div>
+      <?php if ($recent): ?>
+        <a href="<?= APP_URL ?>/pages/item_detail.php?id=<?= (int)$recent['id'] ?>" class="card card-hover text-decoration-none text-body flex-grow-1">
+          <div class="card-body d-flex flex-column">
+            <div class="d-flex gap-3">
+              <?php if (!empty($recent['image_path'])): ?>
+                <img src="<?= image_src('items', $recent['image_path'], 'thumb') ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover" loading="lazy" decoding="async">
+              <?php else: ?>
+                <img src="<?= category_placeholder_image($recent['cat_name']) ?>" alt="<?= e($recent['title']) ?>" class="rounded-3" style="width:80px;height:80px;object-fit:cover"
+                  onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+                <div class="d-none align-items-center justify-content-center bg-light text-muted rounded-3" style="width:80px;height:80px"><i class="ti ti-photo"></i></div>
+              <?php endif; ?>
+              <div class="flex-grow-1">
+                <span class="badge bg-success-subtle text-success text-uppercase mb-2"><?= e($recent['type']) ?></span>
+                <p class="fw-semibold mb-1"><?= e($recent['title']) ?></p>
+                <p class="text-muted small mb-0"><?= e($recent['loc_name']) ?> &bull; <?= time_ago($recent['created_at']) ?></p>
+                <p class="btn btn-primary w-100 mt-3 py-2 small fw-semibold mb-0">View Details</p>
+              </div>
             </div>
           </div>
+        </a>
+      <?php else: ?>
+        <div class="card flex-grow-1">
+          <div class="card-body text-center text-muted d-flex flex-column justify-content-center py-5">
+            <i class="ti ti-inbox fs-1 d-block mb-2"></i>
+            <p class="mb-0">No recent activity</p>
+          </div>
         </div>
-      </a>
-    <?php else: ?>
-      <div class="card">
-        <div class="card-body text-center text-muted py-5">
-          <i class="ti ti-inbox fs-1 d-block mb-2"></i>
-          <p class="mb-0">No recent activity</p>
-        </div>
-      </div>
-    <?php endif; ?>
+      <?php endif; ?>
+    </div>
   </div>
 </div>
 

@@ -190,7 +190,7 @@ require_once __DIR__ . '/../includes/header.php';
               <input type="file" name="image" id="editImage" class="form-control <?= field_error('image', $errors) ?>" accept="image/jpeg,image/png,image/webp">
               <div class="invalid-feedback"><?= field_error_text('image', $errors) ?></div>
               <?php if ($item['image_path']): ?>
-                <small class="text-muted">Current: <a href="<?= APP_URL ?>/uploads/items/<?= e($item['image_path']) ?>" target="_blank">view</a></small>
+                <small class="text-muted">Current: <a href="<?= image_src('items', $item['image_path']) ?>" target="_blank">view</a></small>
               <?php endif; ?>
             </div>
           </div>
@@ -291,6 +291,30 @@ require_once __DIR__ . '/../includes/header.php';
                 placeholder="<?= ($item['contact_preference']??'phone') === 'phone' ? 'e.g. 0712 345 678' : 'e.g. you@example.com' ?>"
                 value="<?= e($item['contact_value'] ?? '') ?>">
               <small class="text-muted">Shared with the verified owner when a match is confirmed.</small>
+            </div>
+
+            <!-- Structured Ownership Questions -->
+            <?php
+              $vqRows = json_decode((string)($item['verification_questions'] ?? ''), true) ?: [];
+            ?>
+            <div class="mb-3">
+              <label class="form-label fw-semibold">Ownership Questions <span class="fw-normal text-muted small">(recommended, not public)</span></label>
+              <?php for ($i = 0; $i < 3; $i++): ?>
+                <div class="border rounded-3 p-3 mb-2 bg-white">
+                  <div class="mb-2">
+                    <label class="form-label small mb-1" for="editvq_q_<?= $i ?>">Question <?= $i + 1 ?></label>
+                    <input type="text" name="vq_q_<?= $i ?>" id="editvq_q_<?= $i ?>" class="form-control form-control-sm"
+                      placeholder="e.g. What is the lock screen wallpaper?"
+                      value="<?= e($vqRows[$i]['q'] ?? ($_POST['vq_q_' . $i] ?? '')) ?>">
+                  </div>
+                  <div>
+                    <label class="form-label small mb-1" for="editvq_a_<?= $i ?>">Your answer (hidden from everyone but reviewers)</label>
+                    <input type="text" name="vq_a_<?= $i ?>" id="editvq_a_<?= $i ?>" class="form-control form-control-sm"
+                      placeholder="e.g. Blue mountains"
+                      value="<?= e($vqRows[$i]['a'] ?? ($_POST['vq_a_' . $i] ?? '')) ?>">
+                  </div>
+                </div>
+              <?php endfor; ?>
             </div>
           </div>
 

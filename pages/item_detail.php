@@ -48,6 +48,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
             $proof_img  = null;
             if (strlen($proof) < 20) { $errors['proof_description'] = "Please provide a more detailed proof description (min 20 characters)."; }
 
+            // Structured verification answers (weakness 1): the claimant answers
+            // the finder's ownership questions; a confidence score is computed.
+            $vqRows = json_decode((string)($item['verification_questions'] ?? ''), true) ?: [];
+            $vqRows = is_array($vqRows) ? array_values($vqRows) : [];
+            $vqAnswers = [];
+            foreach ($vqRows as $i => $qa) {
+                $vqAnswers[] = trim(sanitize($_POST['vq_answer_' . $i] ?? ''));
+            }
+            $confidence = claim_confidence($vqRows, $vqAnswers);
+
             if (!empty($_FILES['proof_image']['name'])) {
                 $proof_img = upload_image($_FILES['proof_image'], UPLOAD_CLAIMS);
                 if (!$proof_img) $errors['proof_image'] = "Proof image must be JPG, PNG, or WEBP under 5 MB.";
@@ -55,23 +65,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
 
             if (empty($errors)) {
                 try {
-                    $pdo->prepare("INSERT INTO claims (item_id, claimant_id, proof_description, proof_image) VALUES (?,?,?,?)")
-                        ->execute([$item_id, $_SESSION['user_id'], $proof, $proof_img]);
+                    $expiryDays = (int)get_setting('claim_expiry_days', 14);
+                    $vqJson   = $vqAnswers ? json_encode($vqAnswers, JSON_UNESCAPED_UNICODE) : null;
+                    $pdo->prepare("INSERT INTO claims (item_id, claimant_id, proof_description, proof_image, verification_answers, confidence_score, decision_due_at) VALUES (?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL ? DAY))")
+                        ->execute([$item_id, $_SESSION['user_id'], $proof, $proof_img, $vqJson, $confidence, $expiryDays]);
 
                     $claim_id = (int)$pdo->lastInsertId();
 
-                    // Notify finder (reporter of found item)
                     add_notification($item['reporter_id'],
-                        "A claim has been submitted on your found item: " . $item['title'],
-                        "/pages/item_detail.php?id=$item_id",
+                        "A claim has been submitted on your found item: " . $item['title'] .
+                        " — please weigh in (Confirm / Object / No Opinion) to help the reviewer.",
+                        "/pages/item_detail.php?id=$item_id&view=claims",
                         'claims_updates'
                     );
                     require_once __DIR__ . '/../includes/mailer.php';
                     require_once __DIR__ . '/../includes/whatsapp.php';
+                    require_once __DIR__ . '/../includes/telegram.php';
                     if (check_email_pref($item['reporter_id'], 'claims_updates')) {
                         notify_claim_received($item['reporter_email'], $item['reporter'], $item['title'], $claim_id, $item_id);
                     }
                     wa_claim_received($item['reporter_id'], $item['title'], $item_id);
+                    tg_claim_received($item['reporter_id'], $item['title'], $item_id);
 
                     $claim_submitted = true;
                     set_flash('success', 'Your claim has been submitted. The administrator will review it shortly.');
@@ -88,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_claim'])) {
 // ── Check if current user has an approved claim on this item ──
 $approved_claim = null;
 if ($user && $item['type'] === 'found') {
-    $stmt = $pdo->prepare("SELECT status, reference_code FROM claims WHERE item_id=? AND claimant_id=? AND status='approved' LIMIT 1");
+    $stmt = $pdo->prepare("SELECT id, status, reference_code FROM claims WHERE item_id=? AND claimant_id=? AND status='approved' LIMIT 1");
     $stmt->execute([$item_id, $user['id']]);
     $approved_claim = $stmt->fetch();
 }
@@ -101,12 +115,6 @@ $custody_labels = [
     'kept_by_me'        => ['Kept by Me', 'user', 'secondary'],
     'security_office'   => ['Submitted to Security Office', 'shield', 'warning'],
     'department_office' => ['Submitted to Department Office', 'building', 'info'],
-];
-
-$contact_labels = [
-    'phone'    => ['Phone', 'phone', 'success'],
-    'email'    => ['Email', 'mail', 'info'],
-    'whatsapp' => ['WhatsApp', 'brand-whatsapp', 'success'],
 ];
 ?>
 <div class="row">
@@ -144,7 +152,7 @@ $contact_labels = [
           <?php if ($item['type'] === 'found'): ?>
           <dt class="col-sm-3">Contact via</dt>
           <dd class="col-sm-9">
-            <?php $ct = $contact_labels[$item['contact_preference'] ?? 'phone'] ?? ['Phone', 'phone', 'success']; ?>
+            <?php $ct = contact_pref_label($item['contact_preference'] ?? 'phone'); ?>
             <span class="chip"><i class="ti ti-<?= $ct[1] ?> me-1"></i><?= $ct[0] ?></span>
           </dd>
           <?php endif; ?>
@@ -170,17 +178,29 @@ $contact_labels = [
           </div>
         </div>
 
+        <?php if (!empty($approved_claim['reference_code'])): ?>
+          <?php
+            require_once __DIR__ . '/../includes/receipt.php';
+            $qrUri = claim_qr_data_uri($approved_claim['reference_code'], 220);
+          ?>
+          <div class="text-center mb-3">
+            <?php if ($qrUri): ?>
+              <img src="<?= $qrUri ?>" alt="Pickup verification QR code" width="150" height="150"
+                   class="img-fluid rounded-2 border" style="max-width:150px">
+              <p class="small text-muted mt-1 mb-0"><i class="ti ti-scan me-1"></i>Scan at pickup to verify</p>
+            <?php endif; ?>
+            <a href="<?= APP_URL ?>/pages/claim_receipt.php?id=<?= (int)$approved_claim['id'] ?>" class="btn btn-success btn-sm w-100 mt-2">
+              <i class="ti ti-download me-1"></i>Download Receipt (PDF)
+            </a>
+          </div>
+        <?php endif; ?>
+
         <hr>
         <p class="fw-bold mb-2"><i class="ti ti-user-check me-1"></i>Finder's Contact Details</p>
         <?php
           $pref = $item['contact_preference'] ?? 'phone';
           $val  = $item['contact_value'] ?? '';
-          $pref_labels = [
-            'phone'    => ['Phone', 'phone', 'success'],
-            'email'    => ['Email', 'mail', 'info'],
-            'whatsapp' => ['WhatsApp', 'brand-whatsapp', 'success'],
-          ];
-          $pl = $pref_labels[$pref] ?? ['Phone', 'phone', 'success'];
+          $pl = contact_pref_label($pref);
         ?>
         <div class="p-3 bg-success-subtle rounded-3 mb-2">
           <span class="chip chip--found mb-2"><i class="ti ti-<?= $pl[1] ?> me-1"></i><?= $pl[0] ?></span>
@@ -230,6 +250,23 @@ $contact_labels = [
                   placeholder="Describe the item in detail only the owner would know — contents, serial number, markings, purchase history…" required minlength="20"></textarea>
                 <div class="invalid-feedback"><?= field_error_text('proof_description', $errors) ?: 'Please provide a detailed proof description (min 20 characters).' ?></div>
               </div>
+
+              <?php $vqRows = is_array($qv = json_decode((string)($item['verification_questions'] ?? ''), true)) ? array_values($qv) : []; ?>
+              <?php if (!empty($vqRows)): ?>
+              <div class="mb-3">
+                <label class="form-label small fw-semibold">Ownership Questions <span class="text-danger">*</span></label>
+                <p class="small text-muted">The finder set these questions. Answer them as best you can — reviewers compare them against the finder's answers to verify ownership.</p>
+                <?php foreach ($vqRows as $i => $qa): if (trim((string)($qa['q'] ?? '')) === '') continue; ?>
+                  <div class="mb-2">
+                    <label for="vq_answer_<?= $i ?>" class="form-label small mb-1"><?= e($qa['q']) ?></label>
+                    <input type="text" name="vq_answer_<?= $i ?>" id="vq_answer_<?= $i ?>"
+                      class="form-control form-control-sm <?= field_error('vq_answer_' . $i, $errors) ?>"
+                      value="<?= e($_POST['vq_answer_' . $i] ?? '') ?>">
+                  </div>
+                <?php endforeach; ?>
+              </div>
+              <?php endif; ?>
+
               <div class="mb-3">
                 <label for="claimImage" class="form-label small">Supporting Photo <span class="text-muted">(optional)</span></label>
                 <input type="file" name="proof_image" id="claimImage" class="form-control form-control-sm <?= field_error('proof_image', $errors) ?>" accept="image/jpeg,image/png,image/webp">

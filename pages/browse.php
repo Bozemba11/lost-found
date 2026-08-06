@@ -15,6 +15,9 @@ $loc    = (int)($_GET['loc']      ?? 0);
 $status = in_array($_GET['status'] ?? '', ['all','open','claimed','resolved','archived']) ? $_GET['status'] : 'open';
 $sort   = ($_GET['sort'] ?? '') === 'oldest' ? 'ASC' : 'DESC';
 $page_num = max(1, (int)($_GET['page'] ?? 1));
+// Show/hide toggles for each event type (default: both visible).
+$show_lost  = ($_GET['show_lost'] ?? '1') !== '0';
+$show_found = ($_GET['show_found'] ?? '1') !== '0';
 $date_from = sanitize($_GET['from'] ?? '');
 $date_to   = sanitize($_GET['to'] ?? '');
 $date_from = $date_from && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date_from) ? $date_from : '';
@@ -50,46 +53,55 @@ if ($status !== 'all') {
     $params[] = $status;
 }
 if ($q) {
-    // Keyword search. Big change from the old 4-way %LIKE% full scan:
-    //   – items.title/description  → FULLTEXT MATCH (boolean OR) via the
-    //     ft_items_search index (falls back to LIKE if the index is absent).
-    //   – categories/locations     → tiny lookup tables; resolve name hits
-    //     to ids up-front and filter items by id instead of joining and
-    //     scanning c.name/l.name per row.
-    $ftAvailable = false;
-    $q_ft = trim(preg_replace('/[+\-<>()~*"@]+/', ' ', (string)$q));
-    if ($q_ft !== '') {
-        $ftAvailable = items_fulltext_available();
-    }
-    $or = [];
-    if ($ftAvailable) {
-        $or[] = "MATCH(i.title, i.description) AGAINST(? IN BOOLEAN MODE)";
-        $params[] = $q_ft;
-    } elseif ($q_ft !== '') {
-        $or[] = "(i.title LIKE ? OR i.description LIKE ?)";
-        $params[] = "%$q%";
-        $params[] = "%$q%";
+    // Keyword search.
+    //   – Query is tokenized into normalized keywords; each token must be
+    //     satisfied for an item to match (multi-word AND semantics).
+    //   – Each token can match the item's title/description text (FULLTEXT
+    //     when the ft_items_search index exists, else %LIKE%) OR a fuzzy
+    //     category/location name (typo-tolerant via levenshtein), so "walet"
+    //     resolves to the "Wallet" category, and "blck fon" can still match.
+    $tokens = search_tokens($q);                 // unique words >= 3 chars
+    $q_ft   = trim(preg_replace('/[+\-<>()~*"@]+/', ' ', (string)$q));
+    $ftAvailable = $q_ft !== '' && items_fulltext_available();
+
+    $catIds = [];
+    $locIds = [];
+    $tokenClauses = [];
+    foreach ($tokens as $t) {
+        $tCats = fuzzy_ids_by_name($categories, $t);
+        $tLocs = fuzzy_ids_by_name($locations, $t);
+        foreach ($tCats as $id) { $catIds[$id] = $id; }
+        foreach ($tLocs as $id) { $locIds[$id] = $id; }
+
+        $clause = [];
+        if ($ftAvailable) {
+            $clause[] = 'MATCH(i.title, i.description) AGAINST(? IN BOOLEAN MODE)';
+            $params[] = '+"' . addcslashes($t, '"') . '"';
+        }
+        $clause[] = '(i.title LIKE ? OR i.description LIKE ?)';
+        $params[] = "%$t%";
+        $params[] = "%$t%";
+        if ($tCats) { $clause[] = 'i.category_id IN (' . implode(',', array_map('intval', $tCats)) . ')'; }
+        if ($tLocs) { $clause[] = 'i.location_id IN (' . implode(',', array_map('intval', $tLocs)) . ')'; }
+        $tokenClauses[] = '(' . implode(' OR ', $clause) . ')';
     }
 
-    $like = '%' . $q . '%';
-    $catStmt = $pdo->prepare('SELECT id FROM categories WHERE name LIKE ?');
-    $catStmt->execute([$like]);
-    $catIds = array_map('intval', $catStmt->fetchAll(PDO::FETCH_COLUMN));
-    $locStmt = $pdo->prepare('SELECT id FROM locations WHERE name LIKE ?');
-    $locStmt->execute([$like]);
-    $locIds = array_map('intval', $locStmt->fetchAll(PDO::FETCH_COLUMN));
-    if ($catIds) {
-        $or[] = 'i.category_id IN (' . implode(',', $catIds) . ')';
+    if ($tokenClauses) {
+        $where[] = '(' . implode(' AND ', $tokenClauses) . ')';
+    } else {
+        // Query contained only <3-char tokens — fall back to a single
+        // substring match so short queries still return something.
+        $where[] = '(i.title LIKE ? OR i.description LIKE ?)';
+        $params[] = "%$q%";
+        $params[] = "%$q%";
     }
-    if ($locIds) {
-        $or[] = 'i.location_id IN (' . implode(',', $locIds) . ')';
-    }
-    if (!$or) {
-        $or[] = '1=0'; // nothing can match this query
-    }
-    $where[] = '(' . implode(' OR ', $or) . ')';
+    $catIds = array_values($catIds);
+    $locIds = array_values($locIds);
 }
 if ($type){ $where[] = "i.type = ?"; $params[] = $type; }
+// Exclude a type when its toggle is switched off.
+if (!$show_lost)  { $where[] = "i.type = 'found'"; }
+if (!$show_found) { $where[] = "i.type = 'lost'"; }
 if ($cat) { $where[] = "i.category_id = ?"; $params[] = $cat; }
 if ($loc) { $where[] = "i.location_id = ?"; $params[] = $loc; }
 if ($date_from) { $where[] = "i.date_occurred >= ?"; $params[] = $date_from; }
@@ -143,6 +155,12 @@ $items_stmt = $pdo->prepare("
 $items_stmt->execute($params);
 $items = $items_stmt->fetchAll();
 
+// "Did you mean" suggestion — only when a textual search yielded nothing and
+// a closer category/location spelling exists (e.g. "walet" → "wallet").
+$didYouMean = ($total === 0 && $q !== '')
+    ? suggest_search($q, $categories, $locations)
+    : null;
+
 $page_title    = 'Search Reports';
 $page_subtitle = 'Search lost and found items on campus.';
 require_once __DIR__ . '/../includes/header.php';
@@ -175,12 +193,30 @@ require_once __DIR__ . '/../includes/header.php';
       <label for="browseTo" class="form-label small text-muted mb-1">to</label>
       <input type="date" name="to" id="browseTo" class="form-control form-control-sm" value="<?= e($date_to) ?>">
     </div>
-    <div class="col-6 col-md-2">
+    <div class="col-6 col-md-3">
       <label for="browseType" class="form-label small text-muted mb-1">Type</label>
       <select name="type" id="browseType" class="form-select form-select-sm">
         <option value="">All types</option>
         <option value="lost" <?= $type==='lost'?'selected':'' ?>>Lost</option>
         <option value="found" <?= $type==='found'?'selected':'' ?>>Found</option>
+      </select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label for="browseCat" class="form-label small text-muted mb-1">Category</label>
+      <select name="cat" id="browseCat" class="form-select form-select-sm">
+        <option value="">All categories</option>
+        <?php foreach ($categories as $c): ?>
+          <option value="<?= (int)$c['id'] ?>" <?= $cat === (int)$c['id'] ? 'selected' : '' ?>><?= e($c['name']) ?></option>
+        <?php endforeach; ?>
+      </select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label for="browseLoc" class="form-label small text-muted mb-1">Location</label>
+      <select name="loc" id="browseLoc" class="form-select form-select-sm">
+        <option value="">All locations</option>
+        <?php foreach ($locations as $l): ?>
+          <option value="<?= (int)$l['id'] ?>" <?= $loc === (int)$l['id'] ? 'selected' : '' ?>><?= e($l['name']) ?></option>
+        <?php endforeach; ?>
       </select>
     </div>
     <div class="col-6 col-md-2">
@@ -192,12 +228,45 @@ require_once __DIR__ . '/../includes/header.php';
       </select>
     </div>
     <div class="col-6 col-md-2">
+      <label for="browseSort" class="form-label small text-muted mb-1">Sort by</label>
+      <select name="sort" id="browseSort" class="form-select form-select-sm">
+        <option value="newest" <?= $sort !== 'ASC' ? 'selected' : '' ?>>Newest first</option>
+        <option value="oldest" <?= $sort === 'ASC' ? 'selected' : '' ?>>Oldest first</option>
+      </select>
+    </div>
+    <div class="col-6 col-md-2">
       <button type="submit" class="btn btn-sm btn-outline-secondary w-100"><i class="ti ti-adjustments me-1"></i>Apply Filters</button>
     </div>
+    <input type="hidden" name="show_lost" value="<?= $show_lost ? '1' : '0' ?>">
+    <input type="hidden" name="show_found" value="<?= $show_found ? '1' : '0' ?>">
   </form>
 </div>
 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div class="d-flex align-items-center gap-2 flex-wrap" id="results">
   <span class="text-muted"><?= $total ?> item<?= $total!=1?'s':'' ?> found</span>
+  <?php
+    $toggle_base = array_filter([
+        'q'      => $q,
+        'type'   => $_GET['type'] ?? '',
+        'cat'    => $cat > 0 ? $cat : '',
+        'loc'    => $loc > 0 ? $loc : '',
+        'status' => $status !== 'open' ? $status : '',
+        'sort'   => $sort === 'ASC' ? 'oldest' : '',
+        'from'   => $date_from,
+        'to'     => $date_to,
+    ], static fn($v) => !is_array($v) && $v !== '' && $v !== null);
+    $url_lost  = '?' . http_build_query(array_merge($toggle_base, ['show_lost' => $show_lost ? '0' : '1']));
+    $url_found = '?' . http_build_query(array_merge($toggle_base, ['show_found' => $show_found ? '0' : '1']));
+  ?>
+  <span class="btn-group btn-group-sm" role="group" aria-label="Show or hide event types">
+    <a href="<?= e($url_lost) ?>#lost" class="btn btn-sm <?= $show_lost ? 'btn-outline-danger' : 'btn-danger' ?>">
+      <i class="ti <?= $show_lost ? 'ti-eye' : 'ti-eye-off' ?> me-1"></i>Lost
+    </a>
+    <a href="<?= e($url_found) ?>#lost" class="btn btn-sm <?= $show_found ? 'btn-outline-success' : 'btn-success' ?>">
+      <i class="ti <?= $show_found ? 'ti-eye' : 'ti-eye-off' ?> me-1"></i>Found
+    </a>
+  </span>
+  </div>
   <?php if (is_logged_in()): ?>
   <div class="d-flex gap-2 align-items-center">
     <form method="POST" class="d-inline">
@@ -243,6 +312,21 @@ require_once __DIR__ . '/../includes/header.php';
       <div class="text-center py-5 text-muted">
         <i class="ti ti-mood-empty" style="font-size:48px"></i>
         <p class="mt-2">No items match your search.</p>
+        <?php if ($didYouMean):
+            $sug_qs = http_build_query(array_filter([
+                'q'      => $didYouMean,
+                'type'   => $_GET['type'] ?? '',
+                'cat'    => $cat > 0 ? $cat : '',
+                'loc'    => $loc > 0 ? $loc : '',
+                'status' => $status !== 'open' ? $status : '',
+                'show_lost'  => !$show_lost ? '0' : '',
+                'show_found' => !$show_found ? '0' : '',
+            ], static fn($v) => $v !== '' && $v !== null));
+        ?>
+        <p class="mt-1 text-muted">Did you mean:
+          <a href="?<?= e($sug_qs) ?>"><strong><?= e($didYouMean) ?></strong></a>?
+        </p>
+        <?php endif; ?>
         <?php if (is_logged_in()): ?>
         <div class="d-flex gap-2 justify-content-center">
           <a href="<?= APP_URL ?>/pages/report_lost.php" class="btn btn-lost btn-sm"><i class="ti ti-search-off me-1"></i>Report Lost</a>
@@ -251,12 +335,13 @@ require_once __DIR__ . '/../includes/header.php';
         <?php endif; ?>
       </div>
     <?php else: ?>
-    <div class="row g-3">
+    <div class="row g-3" id="lost">
       <?php foreach ($items as $item): ?>
       <?php
-        // Highlight keyword in title
+        // Token-based highlight: each matching keyword (not just the whole
+        // phrase) is wrapped in <mark> tags, case-insensitively.
         $hi_title = $q
-          ? preg_replace('/(' . preg_quote(e($q), '/') . ')/i', '<mark>$1</mark>', e($item['title']))
+          ? highlight_terms(e($item['title']), $q)
           : e($item['title']);
 
         // Card type class
@@ -302,6 +387,8 @@ require_once __DIR__ . '/../includes/header.php';
             'sort'   => $sort === 'ASC' ? 'oldest' : '',
             'from'   => $date_from,
             'to'     => $date_to,
+            'show_lost'  => !$show_lost ? '0' : '',
+            'show_found' => !$show_found ? '0' : '',
         ], static fn($v) => !is_array($v) && $v !== '' && $v !== null));
     ?>
     <nav class="mt-4">
